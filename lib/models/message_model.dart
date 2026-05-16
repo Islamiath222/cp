@@ -1,12 +1,10 @@
-import 'package:cloud_firestore/cloud_firestore.dart';
-
 class ChatModel {
   final String id;
   final List<String> participantIds;
   final List<String> participantNames;
   final List<String?> participantPhotos;
   final String? lastMessage;
-  final Timestamp? lastMessageTime;
+  final DateTime? lastMessageTime;
   final bool isActive;
 
   ChatModel({
@@ -20,40 +18,51 @@ class ChatModel {
   });
 
   factory ChatModel.fromMap(Map<String, dynamic> map, String id) {
-    // Support both List and Map formats for participantNames
+    DateTime? parseDate(dynamic v) {
+      if (v == null) return null;
+      if (v is DateTime) return v;
+      if (v is String) return DateTime.tryParse(v);
+      return null;
+    }
+
     List<String> names = [];
-    if (map['participantNames'] is List) {
-      names = List<String>.from(map['participantNames']);
-    } else if (map['participantNames'] is Map) {
-      names = (map['participantNames'] as Map).values.map((v) => v.toString()).toList();
+    if (map['participant_names'] is List) {
+      names = List<String>.from(map['participant_names'] as List);
+    } else if (map['participantNames'] is List) {
+      names = List<String>.from(map['participantNames'] as List);
     }
 
     List<String?> photos = [];
-    if (map['participantPhotos'] is List) {
-      photos = List<String?>.from(map['participantPhotos']);
-    } else if (map['participantImages'] is Map) {
-      photos = (map['participantImages'] as Map).values.map((v) => v?.toString()).toList();
+    if (map['participant_photos'] is List) {
+      photos = List<String?>.from(map['participant_photos'] as List);
+    } else if (map['participantPhotos'] is List) {
+      photos = List<String?>.from(map['participantPhotos'] as List);
     }
 
     return ChatModel(
-      id: id,
-      participantIds: List<String>.from(map['participantIds'] ?? []),
+      id: map['id'] as String? ?? id,
+      participantIds: map['participant_ids'] is List
+          ? List<String>.from(map['participant_ids'] as List)
+          : (map['participantIds'] is List
+              ? List<String>.from(map['participantIds'] as List)
+              : []),
       participantNames: names,
       participantPhotos: photos,
-      lastMessage: map['lastMessage'] as String?,
-      lastMessageTime: map['lastMessageTime'] as Timestamp?,
-      isActive: map['isActive'] as bool? ?? true,
+      lastMessage: map['last_message'] as String? ?? map['lastMessage'] as String?,
+      lastMessageTime:
+          parseDate(map['last_message_time'] ?? map['lastMessageTime']),
+      isActive: map['is_active'] as bool? ?? map['isActive'] as bool? ?? true,
     );
   }
 
   Map<String, dynamic> toMap() => {
-    'participantIds': participantIds,
-    'participantNames': participantNames,
-    'participantPhotos': participantPhotos,
-    'lastMessage': lastMessage,
-    'lastMessageTime': lastMessageTime,
-    'isActive': isActive,
-  };
+        'participant_ids': participantIds,
+        'participant_names': participantNames,
+        'participant_photos': participantPhotos,
+        'last_message': lastMessage,
+        'last_message_time': lastMessageTime?.toIso8601String(),
+        'is_active': isActive,
+      };
 }
 
 class MessageModel {
@@ -61,8 +70,8 @@ class MessageModel {
   final String chatId;
   final String senderId;
   final String senderName;
-  final String text; // message content
-  final Timestamp? createdAt;
+  final String text;
+  final DateTime? createdAt;
   final bool isRead;
 
   MessageModel({
@@ -76,25 +85,31 @@ class MessageModel {
   });
 
   factory MessageModel.fromMap(Map<String, dynamic> map, String id) {
+    DateTime? parseDate(dynamic v) {
+      if (v == null) return null;
+      if (v is DateTime) return v;
+      if (v is String) return DateTime.tryParse(v);
+      return null;
+    }
+
     return MessageModel(
-      id: id,
-      chatId: map['chatId'] as String? ?? '',
-      senderId: map['senderId'] as String? ?? '',
-      senderName: map['senderName'] as String? ?? '',
+      id: map['id'] as String? ?? id,
+      chatId: map['chat_id'] as String? ?? map['chatId'] as String? ?? '',
+      senderId: map['sender_id'] as String? ?? map['senderId'] as String? ?? '',
+      senderName: map['sender_name'] as String? ?? map['senderName'] as String? ?? '',
       text: map['text'] as String? ?? map['content'] as String? ?? '',
-      createdAt: map['createdAt'] as Timestamp? ?? map['timestamp'] as Timestamp?,
-      isRead: map['isRead'] as bool? ?? false,
+      createdAt: parseDate(map['created_at'] ?? map['createdAt']),
+      isRead: map['is_read'] as bool? ?? map['isRead'] as bool? ?? false,
     );
   }
 
   Map<String, dynamic> toMap() => {
-    'chatId': chatId,
-    'senderId': senderId,
-    'senderName': senderName,
-    'text': text,
-    'createdAt': createdAt ?? FieldValue.serverTimestamp(),
-    'isRead': isRead,
-  };
+        'chat_id': chatId,
+        'sender_id': senderId,
+        'sender_name': senderName,
+        'text': text,
+        'is_read': isRead,
+      };
 }
 
 class TransactionModel {
@@ -105,7 +120,7 @@ class TransactionModel {
   final String craftsmanName;
   final double amount;
   final String currency;
-  final String status; // 'pending', 'completed', 'disputed', 'refunded'
+  final String status;
   final String description;
   final DateTime createdAt;
   final DateTime? completedAt;
@@ -129,39 +144,42 @@ class TransactionModel {
   });
 
   factory TransactionModel.fromMap(Map<String, dynamic> map, String id) {
+    DateTime parseDate(dynamic v) {
+      if (v is String) return DateTime.tryParse(v) ?? DateTime.now();
+      return DateTime.now();
+    }
+
     return TransactionModel(
       id: id,
-      customerId: map['customerId'] as String? ?? '',
-      craftsmanId: map['craftsmanId'] as String? ?? '',
-      customerName: map['customerName'] as String? ?? '',
-      craftsmanName: map['craftsmanName'] as String? ?? '',
+      customerId: map['customer_id'] as String? ?? map['customerId'] as String? ?? '',
+      craftsmanId: map['craftsman_id'] as String? ?? map['craftsmanId'] as String? ?? '',
+      customerName: map['customer_name'] as String? ?? map['customerName'] as String? ?? '',
+      craftsmanName: map['craftsman_name'] as String? ?? map['craftsmanName'] as String? ?? '',
       amount: (map['amount'] as num?)?.toDouble() ?? 0.0,
       currency: map['currency'] as String? ?? 'GHS',
       status: map['status'] as String? ?? 'pending',
       description: map['description'] as String? ?? '',
-      createdAt: map['createdAt'] is Timestamp
-          ? (map['createdAt'] as Timestamp).toDate()
-          : DateTime.now(),
-      completedAt: map['completedAt'] is Timestamp
-          ? (map['completedAt'] as Timestamp).toDate()
+      createdAt: parseDate(map['created_at'] ?? map['createdAt']),
+      completedAt: map['completed_at'] != null
+          ? DateTime.tryParse(map['completed_at'].toString())
           : null,
-      adminNote: map['adminNote'] as String?,
-      adminReviewed: map['adminReviewed'] as bool? ?? false,
+      adminNote: map['admin_note'] as String? ?? map['adminNote'] as String?,
+      adminReviewed: map['admin_reviewed'] as bool? ?? map['adminReviewed'] as bool? ?? false,
     );
   }
 
   Map<String, dynamic> toMap() => {
-    'customerId': customerId,
-    'craftsmanId': craftsmanId,
-    'customerName': customerName,
-    'craftsmanName': craftsmanName,
-    'amount': amount,
-    'currency': currency,
-    'status': status,
-    'description': description,
-    'createdAt': Timestamp.fromDate(createdAt),
-    'completedAt': completedAt != null ? Timestamp.fromDate(completedAt!) : null,
-    'adminNote': adminNote,
-    'adminReviewed': adminReviewed,
-  };
+        'customer_id': customerId,
+        'craftsman_id': craftsmanId,
+        'customer_name': customerName,
+        'craftsman_name': craftsmanName,
+        'amount': amount,
+        'currency': currency,
+        'status': status,
+        'description': description,
+        'created_at': createdAt.toIso8601String(),
+        'completed_at': completedAt?.toIso8601String(),
+        'admin_note': adminNote,
+        'admin_reviewed': adminReviewed,
+      };
 }

@@ -1,21 +1,20 @@
 import 'package:flutter/material.dart';
-import 'package:cloud_firestore/cloud_firestore.dart';
-import 'package:provider/provider.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 import 'package:cached_network_image/cached_network_image.dart';
-import '../../core/services/auth_service.dart';
-import '../../core/services/chat_service.dart';
+import '../../core/services/providers.dart';
+import '../../core/services/supabase_service.dart';
 import '../../models/user_model.dart';
 
-class CraftsmanDetailScreen extends StatefulWidget {
+class CraftsmanDetailScreen extends ConsumerStatefulWidget {
   final String craftsmanId;
   const CraftsmanDetailScreen({super.key, required this.craftsmanId});
 
   @override
-  State<CraftsmanDetailScreen> createState() => _CraftsmanDetailScreenState();
+  ConsumerState<CraftsmanDetailScreen> createState() => _CraftsmanDetailScreenState();
 }
 
-class _CraftsmanDetailScreenState extends State<CraftsmanDetailScreen>
+class _CraftsmanDetailScreenState extends ConsumerState<CraftsmanDetailScreen>
     with SingleTickerProviderStateMixin {
   late TabController _tabController;
   UserModel? _craftsman;
@@ -35,36 +34,37 @@ class _CraftsmanDetailScreenState extends State<CraftsmanDetailScreen>
   }
 
   Future<void> _loadCraftsman() async {
-    final doc = await FirebaseFirestore.instance
-        .collection('users')
-        .doc(widget.craftsmanId)
-        .get();
-    if (doc.exists && mounted) {
+    final row = await supabase
+        .from('users')
+        .select()
+        .eq('id', widget.craftsmanId)
+        .maybeSingle();
+    if (mounted) {
       setState(() {
-        _craftsman = UserModel.fromFirestore(doc);
+        _craftsman =
+            row != null ? UserModel.fromMap(row) : null;
         _loading = false;
       });
-    } else {
-      setState(() => _loading = false);
     }
   }
 
   Future<void> _startChat() async {
-    final authService = context.read<AuthService>();
-    final currentUser = authService.currentUser;
+    final currentUser = ref.read(authServiceProvider).currentUser;
     if (currentUser == null || _craftsman == null) return;
 
-    final chatService = context.read<ChatService>();
+    final chatService = ref.read(chatServiceProvider);
     try {
       final chatId = await chatService.getOrCreateChat(
-        currentUserId: currentUser.uid,
+        currentUserId: currentUser.id,
         otherUserId: _craftsman!.uid,
         otherUserName: _craftsman!.name,
         otherUserPhoto: _craftsman!.photoUrl,
       );
+
       if (mounted) {
         context.push(
             '/chat/$chatId?name=${Uri.encodeComponent(_craftsman!.name)}&recipientId=${_craftsman!.uid}');
+
       }
     } catch (e) {
       if (mounted) {
@@ -124,7 +124,7 @@ class _CraftsmanDetailScreenState extends State<CraftsmanDetailScreen>
           color: Colors.white,
           boxShadow: [
             BoxShadow(
-                color: Colors.black.withOpacity(0.08),
+                color: Colors.black.withValues(alpha: 0.08),
                 blurRadius: 12,
                 offset: const Offset(0, -4))
           ],
@@ -322,7 +322,7 @@ class _AboutTab extends StatelessWidget {
                                 fontSize: 12,
                                 color: Color(0xFF1E3A5F))),
                         backgroundColor:
-                            const Color(0xFF1E3A5F).withOpacity(0.1),
+                            const Color(0xFF1E3A5F).withValues(alpha: 0.1),
                         side: BorderSide.none,
                         padding: EdgeInsets.zero,
                       ))
@@ -377,7 +377,7 @@ class _SectionCard extends StatelessWidget {
         borderRadius: BorderRadius.circular(12),
         boxShadow: [
           BoxShadow(
-              color: Colors.black.withOpacity(0.05),
+              color: Colors.black.withValues(alpha: 0.05),
               blurRadius: 8,
               offset: const Offset(0, 2))
         ],
@@ -398,27 +398,38 @@ class _SectionCard extends StatelessWidget {
   }
 }
 
-class _PortfolioTab extends StatelessWidget {
+class _PortfolioTab extends StatefulWidget {
   final String craftsmanId;
   const _PortfolioTab({required this.craftsmanId});
 
   @override
+  State<_PortfolioTab> createState() => _PortfolioTabState();
+}
+
+class _PortfolioTabState extends State<_PortfolioTab> {
+  List<Map<String, dynamic>> _items = [];
+  bool _loading = true;
+
+  @override
+  void initState() {
+    super.initState();
+    _load();
+  }
+
+  Future<void> _load() async {
+    final rows = await supabase
+        .from('portfolio')
+        .select()
+        .eq('craftsman_id', widget.craftsmanId)
+        .order('created_at', ascending: false);
+    if (mounted) setState(() { _items = List<Map<String, dynamic>>.from(rows); _loading = false; });
+  }
+
+  @override
   Widget build(BuildContext context) {
-    return StreamBuilder<QuerySnapshot>(
-      stream: FirebaseFirestore.instance
-          .collection('users')
-          .doc(craftsmanId)
-          .collection('portfolio')
-          .orderBy('createdAt', descending: true)
-          .snapshots(),
-      builder: (context, snapshot) {
-        if (snapshot.connectionState == ConnectionState.waiting) {
-          return const Center(child: CircularProgressIndicator());
-        }
+    if (_loading) return const Center(child: CircularProgressIndicator());
 
-        final docs = snapshot.data?.docs ?? [];
-
-        if (docs.isEmpty) {
+    if (_items.isEmpty) {
           return const Center(
             child: Column(
               mainAxisAlignment: MainAxisAlignment.center,
@@ -440,9 +451,9 @@ class _PortfolioTab extends StatelessWidget {
             mainAxisSpacing: 12,
             childAspectRatio: 0.85,
           ),
-          itemCount: docs.length,
+          itemCount: _items.length,
           itemBuilder: (context, index) {
-            final data = docs[index].data() as Map<String, dynamic>;
+            final data = _items[index];
             final isVideo = data['type'] == 'video';
             final url = data['url'] as String? ?? '';
             final title = data['title'] as String? ?? '';
@@ -475,7 +486,7 @@ class _PortfolioTab extends StatelessWidget {
                   borderRadius: BorderRadius.circular(12),
                   boxShadow: [
                     BoxShadow(
-                        color: Colors.black.withOpacity(0.06),
+                        color: Colors.black.withValues(alpha: 0.06),
                         blurRadius: 8,
                         offset: const Offset(0, 2))
                   ],
@@ -494,12 +505,12 @@ class _PortfolioTab extends StatelessWidget {
                               CachedNetworkImage(
                                 imageUrl: url,
                                 fit: BoxFit.cover,
-                                placeholder: (_, __) => Container(
+                                placeholder: (_, _) => Container(
                                     color: Colors.grey[200],
                                     child: const Center(
                                         child:
                                             CircularProgressIndicator())),
-                                errorWidget: (_, __, ___) => Container(
+                                errorWidget: (_, _, _) => Container(
                                     color: Colors.grey[200],
                                     child: const Icon(Icons.broken_image,
                                         color: Colors.grey)),
@@ -548,7 +559,5 @@ class _PortfolioTab extends StatelessWidget {
             );
           },
         );
-      },
-    );
   }
 }

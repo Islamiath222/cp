@@ -1,0 +1,15 @@
+{
+  "permissions": {
+    "allow": [
+      "Bash(flutter devices *)",
+      "Bash(flutter emulators *)",
+      "Bash(Start-Sleep -Seconds 25)",
+      "PowerShell($env:PATH += \";$env:LOCALAPPDATA\\\\Android\\\\Sdk\\\\platform-tools\"; cd \"c:\\\\Users\\\\HP\\\\craftpro\\\\cp\"; flutter devices 2>&1)",
+      "Bash(export PATH=\"$PATH:$HOME/AppData/Local/Android/Sdk/platform-tools:/c/Users/HP/AppData/Local/Android/Sdk/platform-tools\")",
+      "Bash(flutter run *)",
+      "PowerShell($adb = \"$env:LOCALAPPDATA\\\\Android\\\\Sdk\\\\platform-tools\\\\adb.exe\"; & $adb devices 2>&1)",
+      "PowerShell(Get-Process | Where-Object { $_.MainWindowTitle -ne \"\" } | Select-Object Name, MainWindowTitle | Sort-Object Name)",
+      "Bash(export PATH=\"$PATH:/c/Users/HP/AppData/Local/Android/Sdk/platform-tools\")"
+    ]
+  }
+}

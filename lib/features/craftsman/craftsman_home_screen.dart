@@ -2,7 +2,8 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 import 'package:cached_network_image/cached_network_image.dart';
-import 'package:firebase_auth/firebase_auth.dart';
+import 'package:timeago/timeago.dart' as timeago;
+import '../../core/services/supabase_service.dart';
 
 import '../../core/services/providers.dart';
 import '../../core/theme/app_theme.dart';
@@ -13,7 +14,7 @@ class CraftsmanHomeScreen extends ConsumerWidget {
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
-    final uid = FirebaseAuth.instance.currentUser?.uid ?? '';
+    final uid = supabase.auth.currentUser?.id ?? '';
     final userAsync = ref.watch(currentUserProvider);
     final postsAsync = ref.watch(craftsmanPostsProvider(uid));
     final user = userAsync.asData?.value;
@@ -50,8 +51,108 @@ class CraftsmanHomeScreen extends ConsumerWidget {
                         ]),
                     ]),
                 const Spacer(),
+                // Notification bell
+                Builder(builder: (ctx) {
+                  final notifsAsync = ref.watch(notificationsProvider(uid));
+                  final unread = notifsAsync.asData?.value
+                          .where((n) => !n.isRead)
+                          .length ??
+                      0;
+                  return GestureDetector(
+                    onTap: () async {
+                      // Mark all as read then show list
+                      await supabase
+                          .from('notifications')
+                          .update({'is_read': true})
+                          .eq('recipient_id', uid)
+                          .eq('is_read', false);
+                      if (!ctx.mounted) return;
+                      showModalBottomSheet(
+                        context: ctx,
+                        backgroundColor: AppColors.surface1,
+                        shape: const RoundedRectangleBorder(
+                          borderRadius: BorderRadius.vertical(top: Radius.circular(20)),
+                        ),
+                        builder: (_) {
+                          final notifs = notifsAsync.asData?.value ?? [];
+                          return Column(children: [
+                            const SizedBox(height: 12),
+                            Container(
+                              width: 40, height: 4,
+                              decoration: BoxDecoration(
+                                color: AppColors.border,
+                                borderRadius: BorderRadius.circular(2),
+                              ),
+                            ),
+                            const Padding(
+                              padding: EdgeInsets.all(16),
+                              child: Text('Notifications',
+                                  style: TextStyle(
+                                      color: AppColors.textPrimary,
+                                      fontSize: 16,
+                                      fontWeight: FontWeight.w700)),
+                            ),
+                            Expanded(
+                              child: notifs.isEmpty
+                                  ? const Center(
+                                      child: Text('No notifications yet',
+                                          style: TextStyle(color: AppColors.textSecondary)))
+                                  : ListView.separated(
+                                      padding: const EdgeInsets.symmetric(horizontal: 16),
+                                      itemCount: notifs.length,
+                                      separatorBuilder: (_, _) => const Divider(height: 1),
+                                      itemBuilder: (_, i) {
+                                        final n = notifs[i];
+                                        return ListTile(
+                                          leading: Icon(
+                                            n.type == 'like'
+                                                ? Icons.favorite_rounded
+                                                : Icons.bookmark_rounded,
+                                            color: AppColors.pink,
+                                          ),
+                                          title: Text(n.body,
+                                              style: const TextStyle(
+                                                  color: AppColors.textPrimary,
+                                                  fontSize: 13)),
+                                          subtitle: Text(
+                                            timeago.format(n.createdAt),
+                                            style: const TextStyle(
+                                                color: AppColors.textSecondary,
+                                                fontSize: 11),
+                                          ),
+                                        );
+                                      },
+                                    ),
+                            ),
+                          ]);
+                        },
+                      );
+                    },
+                    child: Stack(clipBehavior: Clip.none, children: [
+                      const Icon(Icons.notifications_outlined,
+                          color: AppColors.textPrimary, size: 26),
+                      if (unread > 0)
+                        Positioned(
+                          top: -4,
+                          right: -4,
+                          child: Container(
+                            padding: const EdgeInsets.all(3),
+                            decoration: const BoxDecoration(
+                                color: AppColors.pink,
+                                shape: BoxShape.circle),
+                            child: Text('$unread',
+                                style: const TextStyle(
+                                    color: Colors.white,
+                                    fontSize: 9,
+                                    fontWeight: FontWeight.bold)),
+                          ),
+                        ),
+                    ]),
+                  );
+                }),
+                const SizedBox(width: 16),
                 GestureDetector(
-                  onTap: () => context.push('/craftsman/profile'),
+                  onTap: () => context.go('/craftsman/profile'),
                   child: CircleAvatar(
                     radius: 22,
                     backgroundColor: AppColors.pinkSoft,
@@ -205,7 +306,7 @@ class _PostCard extends ConsumerStatefulWidget {
 class _PostCardState extends ConsumerState<_PostCard> {
   int _imgIndex = 0;
 
-  String get uid => FirebaseAuth.instance.currentUser?.uid ?? '';
+  String get uid => supabase.auth.currentUser?.id ?? '';
   bool get isLiked => widget.post.likes.contains(uid);
 
   String _timeAgo(DateTime dt) {
@@ -251,7 +352,7 @@ class _PostCardState extends ConsumerState<_PostCard> {
                             fontWeight: FontWeight.w700,
                             fontSize: 13)),
                     Text(
-                      '${p.craftType} · ${_timeAgo(p.createdAt.toDate())}',
+                      '${p.craftType} · ${_timeAgo(p.createdAt)}',
                       style: const TextStyle(
                           color: AppColors.textTertiary, fontSize: 11),
                     ),
@@ -378,7 +479,7 @@ class _PostCardState extends ConsumerState<_PostCard> {
                   size: 20,
                 ),
                 const SizedBox(width: 4),
-                Text('${p.likes}',
+                Text('${p.likes.length}',
                     style: const TextStyle(
                         color: AppColors.textSecondary, fontSize: 12)),
               ]),

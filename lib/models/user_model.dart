@@ -1,19 +1,15 @@
-import 'package:cloud_firestore/cloud_firestore.dart';
-
 class UserModel {
   final String uid;
   final String name;
   final String email;
   final String? phone;
-  final String role; // 'customer', 'craftsman', 'admin'
+  final String role;
   final String? photoUrl;
   final String? bio;
   final LocationData? location;
   final DateTime createdAt;
   final bool isVerified;
   final bool isActive;
-
-  // Craftsman-specific fields
   final String? craftType;
   final String? specialization;
   final double? hourlyRate;
@@ -47,63 +43,72 @@ class UserModel {
 
   Map<String, dynamic> toMap() {
     return {
-      'uid': uid,
+      'id': uid,
       'name': name,
       'email': email,
       'phone': phone ?? '',
       'role': role,
-      'photoUrl': photoUrl ?? '',
+      'photo_url': photoUrl ?? '',
       'bio': bio ?? '',
-      'location': location?.toMap(),
-      'createdAt': Timestamp.fromDate(createdAt),
-      'isVerified': isVerified,
-      'isActive': isActive,
-      'craftType': craftType,
+      'location_name': location?.address ?? '',
+      'craft_type': craftType,
       'specialization': specialization,
-      'hourlyRate': hourlyRate,
+      'hourly_rate': hourlyRate,
       'skills': skills,
-      'rating': rating ?? 0.0,
-      'reviewCount': reviewCount ?? 0,
-      'completedJobs': completedJobs ?? 0,
-      'isAvailable': isAvailable ?? true,
+      'rating_average': rating ?? 0.0,
+      'rating_count': reviewCount ?? 0,
+      'completed_jobs': completedJobs ?? 0,
+      'is_available': isAvailable ?? true,
+      'is_verified': isVerified,
     };
   }
 
   factory UserModel.fromMap(Map<String, dynamic> map) {
-    final photoUrl = map['photoUrl'] as String? ?? map['profileImageUrl'] as String?;
-    final craftType = map['craftType'] as String? ?? map['craft'] as String?;
-    final completedJobs = ((map['completedJobs'] ?? map['jobsCompleted'] ?? 0) as num).toInt();
+    final photoUrl = map['photo_url'] as String? ??
+        map['photoUrl'] as String? ??
+        map['profileImageUrl'] as String?;
+    final craftType = map['craft_type'] as String? ??
+        map['craftType'] as String? ??
+        map['craft'] as String?;
+    final completedJobs =
+        ((map['completed_jobs'] ?? map['completedJobs'] ?? map['jobsCompleted'] ?? 0) as num)
+            .toInt();
+
+    final locationName = map['location_name'] as String? ??
+        map['locationName'] as String? ?? '';
+    final location = locationName.isNotEmpty
+        ? LocationData(
+            latitude: 0,
+            longitude: 0,
+            address: locationName,
+          )
+        : null;
 
     return UserModel(
-      uid: map['uid'] as String? ?? '',
+      uid: map['id'] as String? ?? map['uid'] as String? ?? '',
       name: map['name'] as String? ?? '',
       email: map['email'] as String? ?? '',
       phone: map['phone'] as String?,
       role: map['role'] as String? ?? 'customer',
       photoUrl: (photoUrl?.isNotEmpty == true) ? photoUrl : null,
       bio: map['bio'] as String?,
-      location: map['location'] != null
-          ? LocationData.fromMap(Map<String, dynamic>.from(map['location']))
-          : null,
-      createdAt: map['createdAt'] is Timestamp
-          ? (map['createdAt'] as Timestamp).toDate()
+      location: location,
+      createdAt: map['created_at'] is String
+          ? DateTime.tryParse(map['created_at'] as String) ?? DateTime.now()
           : DateTime.now(),
-      isVerified: map['isVerified'] as bool? ?? false,
-      isActive: map['isActive'] as bool? ?? true,
+      isVerified: map['is_verified'] as bool? ?? map['isVerified'] as bool? ?? false,
+      isActive: map['is_active'] as bool? ?? map['isActive'] as bool? ?? true,
       craftType: craftType,
       specialization: map['specialization'] as String?,
-      hourlyRate: (map['hourlyRate'] as num?)?.toDouble(),
+      hourlyRate: (map['hourly_rate'] ?? map['hourlyRate'] as num?)?.toDouble(),
       skills: map['skills'] != null ? List<String>.from(map['skills'] as List) : null,
-      rating: (map['rating'] as num?)?.toDouble(),
-      reviewCount: (map['reviewCount'] as num?)?.toInt(),
+      rating: (map['rating_average'] ?? map['ratingAverage'] ?? map['rating'] as num?)
+          ?.toDouble(),
+      reviewCount: (map['rating_count'] ?? map['ratingCount'] ?? map['reviewCount'] as num?)
+          ?.toInt(),
       completedJobs: completedJobs,
-      isAvailable: map['isAvailable'] as bool?,
+      isAvailable: map['is_available'] as bool? ?? map['isAvailable'] as bool?,
     );
-  }
-
-  factory UserModel.fromFirestore(DocumentSnapshot doc) {
-    final data = doc.data() as Map<String, dynamic>? ?? {};
-    return UserModel.fromMap({...data, 'uid': doc.id});
   }
 
   UserModel copyWith({
@@ -159,23 +164,19 @@ class LocationData {
     this.country = '',
   });
 
-  Map<String, dynamic> toMap() {
-    return {
-      'latitude': latitude,
-      'longitude': longitude,
-      'address': address,
-      'city': city,
-      'country': country,
-    };
-  }
+  Map<String, dynamic> toMap() => {
+        'latitude': latitude,
+        'longitude': longitude,
+        'address': address,
+        'city': city,
+        'country': country,
+      };
 
-  factory LocationData.fromMap(Map<String, dynamic> map) {
-    return LocationData(
-      latitude: (map['latitude'] as num?)?.toDouble() ?? 0.0,
-      longitude: (map['longitude'] as num?)?.toDouble() ?? 0.0,
-      address: map['address'] as String? ?? '',
-      city: map['city'] as String? ?? '',
-      country: map['country'] as String? ?? '',
-    );
-  }
+  factory LocationData.fromMap(Map<String, dynamic> map) => LocationData(
+        latitude: (map['latitude'] as num?)?.toDouble() ?? 0.0,
+        longitude: (map['longitude'] as num?)?.toDouble() ?? 0.0,
+        address: map['address'] as String? ?? '',
+        city: map['city'] as String? ?? '',
+        country: map['country'] as String? ?? '',
+      );
 }

@@ -106,7 +106,7 @@ class PostCard extends ConsumerWidget {
                     ),
                   ),
                   Text(
-                    timeago.format(post.createdAt.toDate()),
+                    timeago.format(post.createdAt),
                     style: const TextStyle(
                       fontSize: 11,
                       color: AppColors.textSecondary,

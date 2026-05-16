@@ -1,13 +1,10 @@
 import 'package:flutter/material.dart';
-import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 import 'package:google_fonts/google_fonts.dart';
 
-import 'package:firebase_auth/firebase_auth.dart';
+import '../../core/services/supabase_service.dart';
 
 import '../../core/theme/app_theme.dart';
-import '../../models/models.dart';
-import '../../core/services/providers.dart';
 
 /// ─────────────────────────────────────────────────────────────
 /// ACCRA AREAS (ADDED ✅)
@@ -38,15 +35,14 @@ const List<String> accraAreas = [
 /// ─────────────────────────────────────────────────────────────
 /// LOCATION SCREEN
 /// ─────────────────────────────────────────────────────────────
-class LocationSetupScreen extends ConsumerStatefulWidget {
+class LocationSetupScreen extends StatefulWidget {
   const LocationSetupScreen({super.key});
 
   @override
-  ConsumerState<LocationSetupScreen> createState() =>
-      _LocationSetupScreenState();
+  State<LocationSetupScreen> createState() => _LocationSetupScreenState();
 }
 
-class _LocationSetupScreenState extends ConsumerState<LocationSetupScreen> {
+class _LocationSetupScreenState extends State<LocationSetupScreen> {
   final List<String> _selected = [];
   String _query = '';
   bool _loading = false;
@@ -63,27 +59,30 @@ class _LocationSetupScreenState extends ConsumerState<LocationSetupScreen> {
     setState(() => _loading = true);
 
     try {
-      final uid = FirebaseAuth.instance.currentUser?.uid;
+      final uid = supabase.auth.currentUser?.id;
       if (uid == null) {
-        context.go('/role');
+        if (mounted) context.go('/auth/login');
         return;
       }
 
-      final svc = ref.read(firestoreServiceProvider);
+      await supabase.from('users').update({
+        'location_name': _selected.first,
+        'onboarding_step': 3,
+      }).eq('id', uid);
 
-      await svc.updateUser(uid, {
-        'serviceAreas': _selected,
-        'locationName': _selected.first,
-        'onboardingStep': 3,
-      });
+      final row = await supabase
+          .from('users')
+          .select('role')
+          .eq('id', uid)
+          .maybeSingle();
 
-      final user = await svc.getUser(uid);
       if (!mounted) return;
 
-      if (user?.role == UserRole.craftsman) {
-        context.go('/craftsman');
+      final role = row?['role'] as String? ?? 'customer';
+      if (role == 'craftsman') {
+        context.go('/craftsman/home');
       } else {
-        context.go('/customer');
+        context.go('/customer/home');
       }
     } finally {
       if (mounted) setState(() => _loading = false);

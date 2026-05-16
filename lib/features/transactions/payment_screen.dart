@@ -4,7 +4,6 @@ import 'package:go_router/go_router.dart';
 import 'package:google_fonts/google_fonts.dart';
 import '../../core/theme/app_theme.dart';
 import '../../models/models.dart';
-import '../../core/services/providers.dart';
 import '../../core/widgets/shared_widgets.dart';
 
 class PaymentScreen extends ConsumerStatefulWidget {
@@ -390,7 +389,7 @@ class _PayRow extends StatelessWidget {
 
 class _UpdateCard extends StatelessWidget {
   final _UpdateEntry entry;
-  const _UpdateCard({super.key, required this.entry});
+  const _UpdateCard({required this.entry});
 
   @override
   Widget build(BuildContext context) => Container(

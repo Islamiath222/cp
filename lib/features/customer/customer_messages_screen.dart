@@ -1,18 +1,18 @@
 import 'package:flutter/material.dart';
-import 'package:provider/provider.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 import 'package:cached_network_image/cached_network_image.dart';
 import 'package:intl/intl.dart';
-import '../../core/services/auth_service.dart';
-import '../../core/services/chat_service.dart';
+import '../../core/services/providers.dart';
 import '../../models/message_model.dart';
 
-class CustomerMessagesScreen extends StatelessWidget {
+class CustomerMessagesScreen extends ConsumerWidget {
   const CustomerMessagesScreen({super.key});
 
   @override
-  Widget build(BuildContext context) {
-    final authService = context.read<AuthService>();
+  Widget build(BuildContext context, WidgetRef ref) {
+    final authService = ref.read(authServiceProvider);
+    final chatService = ref.read(chatServiceProvider);
     final user = authService.currentUser;
 
     return Scaffold(
@@ -26,9 +26,7 @@ class CustomerMessagesScreen extends StatelessWidget {
       body: user == null
           ? const Center(child: Text('Please log in'))
           : StreamBuilder<List<ChatModel>>(
-              stream: context
-                  .read<ChatService>()
-                  .getUserChatsStream(user.uid),
+              stream: chatService.getUserChatsStream(user.id),
               builder: (context, snapshot) {
                 if (snapshot.connectionState == ConnectionState.waiting) {
                   return const Center(child: CircularProgressIndicator());
@@ -64,18 +62,14 @@ class CustomerMessagesScreen extends StatelessWidget {
                       const Divider(height: 1, indent: 72),
                   itemBuilder: (context, index) {
                     final chat = chats[index];
-                        chat.participantIds.firstWhere((id) => id != user.uid,
-                            orElse: () => '') !=
-                            '';
                     final otherName = chat.participantNames
-                            .firstWhere((n) => n != (user.displayName ?? ''),
-                                orElse: () => 'Unknown');
-                   
+                            .firstWhere((n) => n != (user.email ?? ''),
+                                orElse: () => chat.participantNames.isNotEmpty ? chat.participantNames.first : 'Unknown');
                     final otherPhoto = chat.participantPhotos.isNotEmpty
                         ? chat.participantPhotos.first
                         : null;
                     final otherId = chat.participantIds
-                        .firstWhere((id) => id != user.uid, orElse: () => '');
+                        .firstWhere((id) => id != user.id, orElse: () => '');
 
                     return ListTile(
                       contentPadding:
@@ -88,9 +82,10 @@ class CustomerMessagesScreen extends StatelessWidget {
                             ? CachedNetworkImageProvider(otherPhoto)
                             : null,
                         child: otherPhoto == null
-                            ? Text(otherName.isNotEmpty
-                                ? otherName[0].toUpperCase()
-                                : '?',
+                            ? Text(
+                                otherName.isNotEmpty
+                                    ? otherName[0].toUpperCase()
+                                    : '?',
                                 style: const TextStyle(
                                     fontWeight: FontWeight.bold,
                                     color: Color(0xFF1E3A5F)))
@@ -107,7 +102,7 @@ class CustomerMessagesScreen extends StatelessWidget {
                       trailing: chat.lastMessageTime != null
                           ? Text(
                               DateFormat('MMM d').format(
-                                  chat.lastMessageTime!.toDate()),
+                                  chat.lastMessageTime!),
                               style: const TextStyle(
                                   fontSize: 12, color: Colors.grey))
                           : null,

@@ -1,137 +1,106 @@
-import 'package:cloud_firestore/cloud_firestore.dart';
 import '../../models/models.dart';
+import 'supabase_service.dart';
 
 class FirestoreService {
-  final FirebaseFirestore _db;
-  FirestoreService(this._db);
+  FirestoreService();
 
-  // ── Users ────────────────────────────────────────────────────────────────
   Future<AppUser?> getUser(String uid) async {
-    final doc = await _db.collection('users').doc(uid).get();
-    if (!doc.exists) return null;
-    return AppUser.fromMap(doc.data()!, doc.id);
+    final row = await supabase
+        .from('users')
+        .select()
+        .eq('id', uid)
+        .maybeSingle();
+    if (row == null) return null;
+    return AppUser.fromMap(row, uid);
   }
 
   Future<void> updateUser(String uid, Map<String, dynamic> data) =>
-      _db.collection('users').doc(uid).update(data);
+      supabase.from('users').update(data).eq('id', uid);
 
   Future<List<AppUser>> getCraftsmenByArea(String area) async {
-    final snap = await _db
-        .collection('users')
-        .where('role', isEqualTo: 'craftsman')
-        .where('serviceAreas', arrayContains: area)
-        .get();
-    return snap.docs.map((d) => AppUser.fromMap(d.data(), d.id)).toList();
+    final rows = await supabase
+        .from('users')
+        .select()
+        .eq('role', 'craftsman')
+        .filter('service_areas', 'cs', '["$area"]');
+    return rows.map((r) => AppUser.fromMap(r, r['id'] as String)).toList();
   }
 
-  // ── Bookings ─────────────────────────────────────────────────────────────
-  Stream<List<BookingModel>> customerBookingsStream(String customerId) =>
-      _db
-          .collection('bookings')
-          .where('customerId', isEqualTo: customerId)
-          .orderBy('createdAt', descending: true)
-          .snapshots()
-          .map((snap) => snap.docs.map((d) => _bookingFromDoc(d)).toList());
+  Stream<List<BookingModel>> customerBookingsStream(String customerId) {
+    return supabase
+        .from('bookings')
+        .stream(primaryKey: ['id'])
+        .eq('customer_id', customerId)
+        .map((rows) {
+          final list = rows.map(_bookingFromRow).toList();
+          list.sort((a, b) => b.createdAt.compareTo(a.createdAt));
+          return list;
+        });
+  }
 
-  Stream<List<BookingModel>> craftsmanBookingsStream(String craftsmanId) =>
-      _db
-          .collection('bookings')
-          .where('craftsmanId', isEqualTo: craftsmanId)
-          .orderBy('createdAt', descending: true)
-          .snapshots()
-          .map((snap) => snap.docs.map((d) => _bookingFromDoc(d)).toList());
+  Stream<List<BookingModel>> craftsmanBookingsStream(String craftsmanId) {
+    return supabase
+        .from('bookings')
+        .stream(primaryKey: ['id'])
+        .eq('craftsman_id', craftsmanId)
+        .map((rows) {
+          final list = rows.map(_bookingFromRow).toList();
+          list.sort((a, b) => b.createdAt.compareTo(a.createdAt));
+          return list;
+        });
+  }
 
   Future<String> createBooking(BookingModel booking) async {
-    final ref = _db.collection('bookings').doc();
-    await ref.set({
-      'customerId': booking.customerId,
-      'craftsmanId': booking.craftsmanId,
-      'serviceTitle': booking.serviceTitle,
+    final result = await supabase.from('bookings').insert({
+      'customer_id': booking.customerId,
+      'craftsman_id': booking.craftsmanId,
+      'service_title': booking.serviceTitle,
       'status': booking.status.name,
-      'agreedPrice': booking.agreedPrice,
-      'workUpdates': [],
-      'createdAt': FieldValue.serverTimestamp(),
-    });
-    return ref.id;
+      'agreed_price': booking.agreedPrice,
+      'work_updates': [],
+    }).select('id').single();
+    return result['id'] as String;
   }
-
-  Future<void> addWorkUpdate(String bookingId, WorkUpdate update) =>
-      _db.collection('bookings').doc(bookingId).update({
-        'workUpdates': FieldValue.arrayUnion([
-          {
-            'message': update.message,
-            'by': update.by,
-            'timestamp': update.timestamp.toIso8601String(),
-          }
-        ])
-      });
 
   Future<void> updateBookingStatus(String bookingId, BookingStatus status) =>
-      _db.collection('bookings').doc(bookingId).update({'status': status.name});
+      supabase
+          .from('bookings')
+          .update({'status': status.name})
+          .eq('id', bookingId);
 
-  // ── Payments ──────────────────────────────────────────────────────────────
-  Future<String> createPayment({
-    required String bookingId,
-    required String customerId,
-    required String craftsmanId,
-    required double amount,
-    required double platformFee,
-    required PaymentMethod method,
-  }) async {
-    final ref = _db.collection('payments').doc();
-    await ref.set({
-      'bookingId': bookingId,
-      'customerId': customerId,
-      'craftsmanId': craftsmanId,
-      'amount': amount,
-      'platformFee': platformFee,
-      'total': amount + platformFee,
-      'method': method.name,
-      'status': 'pending',
-      'createdAt': FieldValue.serverTimestamp(),
-    });
-    return ref.id;
-  }
-
-  Future<void> updatePaymentStatus(String paymentId, PaymentStatus status) =>
-      _db.collection('payments').doc(paymentId).update({
-        'status': status.name,
-        'paidAt': status == PaymentStatus.completed
-            ? FieldValue.serverTimestamp()
-            : null,
-      });
-
-  // ── Chat ──────────────────────────────────────────────────────────────────
   Future<void> sendMessage({
     required String chatId,
     required String senderId,
     required String text,
   }) =>
-      _db.collection('chats').doc(chatId).collection('messages').add({
-        'senderId': senderId,
+      supabase.from('messages').insert({
+        'chat_id': chatId,
+        'sender_id': senderId,
+        'sender_name': '',
         'text': text,
-        'timestamp': FieldValue.serverTimestamp(),
-        'read': false,
       });
 
-  // ── Reviews ───────────────────────────────────────────────────────────────
-  Stream<List<ReviewModel>> craftsmanReviewsStream(String craftsmanId) =>
-      _db
-          .collection('reviews')
-          .where('craftsmanId', isEqualTo: craftsmanId)
-          .orderBy('createdAt', descending: true)
-          .snapshots()
-          .map((snap) => snap.docs
-              .map((d) => ReviewModel(
-                    id: d.id,
-                    customerId: d['customerId'],
-                    customerName: d['customerName'],
-                    craftsmanId: d['craftsmanId'],
-                    rating: (d['rating'] as num).toDouble(),
-                    comment: d['comment'],
-                    createdAt: (d['createdAt'] as Timestamp).toDate(),
+  Stream<List<ReviewModel>> craftsmanReviewsStream(String craftsmanId) {
+    return supabase
+        .from('reviews')
+        .stream(primaryKey: ['id'])
+        .eq('craftsman_id', craftsmanId)
+        .map((rows) {
+          final list = rows
+              .map((r) => ReviewModel(
+                    id: r['id'] as String,
+                    customerId: r['customer_id'] as String,
+                    customerName: r['customer_name'] as String,
+                    craftsmanId: r['craftsman_id'] as String,
+                    rating: (r['rating'] as num).toDouble(),
+                    comment: r['comment'] as String? ?? '',
+                    createdAt: DateTime.tryParse(r['created_at'] as String? ?? '') ?? DateTime.now(),
                   ))
-              .toList());
+              .toList();
+          list.sort((a, b) => b.createdAt.compareTo(a.createdAt));
+          return list;
+        });
+  }
 
   Future<void> submitReview({
     required String bookingId,
@@ -141,50 +110,47 @@ class FirestoreService {
     required double rating,
     required String comment,
   }) async {
-    final ref = _db.collection('reviews').doc();
-    await ref.set({
-      'bookingId': bookingId,
-      'customerId': customerId,
-      'customerName': customerName,
-      'craftsmanId': craftsmanId,
+    await supabase.from('reviews').insert({
+      'customer_id': customerId,
+      'customer_name': customerName,
+      'craftsman_id': craftsmanId,
       'rating': rating,
       'comment': comment,
-      'createdAt': FieldValue.serverTimestamp(),
     });
-    // Update craftsman avg rating
-    final reviews = await _db
-        .collection('reviews')
-        .where('craftsmanId', isEqualTo: craftsmanId)
-        .get();
-    final ratings = reviews.docs
-        .map((d) => (d['rating'] as num).toDouble())
-        .toList();
+
+    final rows = await supabase
+        .from('reviews')
+        .select('rating')
+        .eq('craftsman_id', craftsmanId);
+    final ratings = rows.map((r) => (r['rating'] as num).toDouble()).toList();
     final avg = ratings.reduce((a, b) => a + b) / ratings.length;
-    await _db.collection('users').doc(craftsmanId).update({
-      'ratingAverage': avg,
-      'ratingCount': ratings.length,
-    });
+    await supabase.from('users').update({
+      'rating_average': avg,
+      'rating_count': ratings.length,
+    }).eq('id', craftsmanId);
   }
 
-  // ── Helpers ───────────────────────────────────────────────────────────────
-  BookingModel _bookingFromDoc(DocumentSnapshot doc) {
-    final d = doc.data() as Map<String, dynamic>;
-    final updates = (d['workUpdates'] as List? ?? []).map((u) => WorkUpdate(
-          message: u['message'],
-          by: u['by'],
-          timestamp: DateTime.tryParse(u['timestamp'] ?? '') ?? DateTime.now(),
-        )).toList();
+  BookingModel _bookingFromRow(Map<String, dynamic> r) {
+    final updates = (r['work_updates'] as List? ?? [])
+        .map((u) => WorkUpdate(
+              message: u['message'] as String? ?? '',
+              by: u['by'] as String? ?? '',
+              timestamp:
+                  DateTime.tryParse(u['timestamp'] as String? ?? '') ?? DateTime.now(),
+            ))
+        .toList();
     return BookingModel(
-      id: doc.id,
-      customerId: d['customerId'],
-      craftsmanId: d['craftsmanId'],
-      serviceTitle: d['serviceTitle'],
+      id: r['id'] as String,
+      customerId: r['customer_id'] as String,
+      craftsmanId: r['craftsman_id'] as String,
+      serviceTitle: r['service_title'] as String? ?? '',
       status: BookingStatus.values.firstWhere(
-          (s) => s.name == d['status'],
+          (s) => s.name == r['status'],
           orElse: () => BookingStatus.pending),
-      agreedPrice: (d['agreedPrice'] as num).toDouble(),
+      agreedPrice: (r['agreed_price'] as num?)?.toDouble() ?? 0,
       workUpdates: updates,
-      createdAt: (d['createdAt'] as Timestamp?)?.toDate() ?? DateTime.now(),
+      createdAt:
+          DateTime.tryParse(r['created_at'] as String? ?? '') ?? DateTime.now(),
     );
   }
 }

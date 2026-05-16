@@ -2,19 +2,47 @@ import 'dart:io';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:image_picker/image_picker.dart';
-import 'package:firebase_auth/firebase_auth.dart';
-import 'package:firebase_storage/firebase_storage.dart';
-import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:cached_network_image/cached_network_image.dart';
+import 'package:supabase_flutter/supabase_flutter.dart';
+import '../../core/services/supabase_service.dart';
 import '../../core/theme/app_theme.dart';
 
-class PortfolioScreen extends ConsumerWidget {
+class PortfolioScreen extends ConsumerStatefulWidget {
   const PortfolioScreen({super.key});
 
   @override
-  Widget build(BuildContext context, WidgetRef ref) {
-    final uid = FirebaseAuth.instance.currentUser?.uid ?? '';
+  ConsumerState<PortfolioScreen> createState() => _PortfolioScreenState();
+}
 
+class _PortfolioScreenState extends ConsumerState<PortfolioScreen> {
+  final String _uid = supabase.auth.currentUser?.id ?? '';
+  List<Map<String, dynamic>> _items = [];
+  bool _loading = true;
+
+  @override
+  void initState() {
+    super.initState();
+    _load();
+  }
+
+  Future<void> _load() async {
+    if (!mounted) return;
+    setState(() => _loading = true);
+    final rows = await supabase
+        .from('portfolio')
+        .select()
+        .eq('craftsman_id', _uid)
+        .order('created_at', ascending: false);
+    if (mounted) {
+      setState(() {
+        _items = List<Map<String, dynamic>>.from(rows);
+        _loading = false;
+      });
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
     return Scaffold(
       backgroundColor: AppColors.black,
       appBar: AppBar(
@@ -24,7 +52,10 @@ class PortfolioScreen extends ConsumerWidget {
                 color: AppColors.textPrimary, fontWeight: FontWeight.w700)),
         actions: [
           TextButton.icon(
-            onPressed: () => _showAddSheet(context, uid),
+            onPressed: () async {
+              await _showAddSheet(context);
+              _load();
+            },
             icon: const Icon(Icons.add, color: AppColors.pink, size: 18),
             label: const Text('Add',
                 style: TextStyle(
@@ -32,105 +63,89 @@ class PortfolioScreen extends ConsumerWidget {
           ),
         ],
       ),
-      body: StreamBuilder<QuerySnapshot>(
-        stream: FirebaseFirestore.instance
-            .collection('users')
-            .doc(uid)
-            .collection('portfolio')
-            .orderBy('createdAt', descending: true)
-            .snapshots(),
-        builder: (context, snap) {
-          if (snap.connectionState == ConnectionState.waiting) {
-            return const Center(
-                child: CircularProgressIndicator(color: AppColors.pink));
-          }
-
-          final docs = snap.data?.docs ?? [];
-
-          if (docs.isEmpty) {
-            return Center(
-              child: Column(
-                mainAxisAlignment: MainAxisAlignment.center,
-                children: [
-                  const Icon(Icons.photo_library_outlined,
-                      size: 72, color: AppColors.textTertiary),
-                  const SizedBox(height: 16),
-                  const Text('Portfolio is empty',
-                      style: TextStyle(
-                          fontSize: 18,
-                          fontWeight: FontWeight.w700,
-                          color: AppColors.textPrimary)),
-                  const SizedBox(height: 8),
-                  const Text(
-                      'Posts you create will appear here automatically',
-                      textAlign: TextAlign.center,
-                      style:
-                          TextStyle(color: AppColors.textSecondary)),
-                  const SizedBox(height: 24),
-                  ElevatedButton.icon(
-                    onPressed: () => _showAddSheet(context, uid),
-                    style: ElevatedButton.styleFrom(
-                        backgroundColor: AppColors.pink),
-                    icon: const Icon(Icons.add),
-                    label: const Text('Add Work'),
+      body: _loading
+          ? const Center(
+              child: CircularProgressIndicator(color: AppColors.pink))
+          : _items.isEmpty
+              ? Center(
+                  child: Column(
+                    mainAxisAlignment: MainAxisAlignment.center,
+                    children: [
+                      const Icon(Icons.photo_library_outlined,
+                          size: 72, color: AppColors.textTertiary),
+                      const SizedBox(height: 16),
+                      const Text('Portfolio is empty',
+                          style: TextStyle(
+                              fontSize: 18,
+                              fontWeight: FontWeight.w700,
+                              color: AppColors.textPrimary)),
+                      const SizedBox(height: 8),
+                      const Text(
+                          'Posts you create will appear here automatically',
+                          textAlign: TextAlign.center,
+                          style: TextStyle(color: AppColors.textSecondary)),
+                      const SizedBox(height: 24),
+                      ElevatedButton.icon(
+                        onPressed: () async {
+                          await _showAddSheet(context);
+                          _load();
+                        },
+                        style: ElevatedButton.styleFrom(
+                            backgroundColor: AppColors.pink),
+                        icon: const Icon(Icons.add),
+                        label: const Text('Add Work'),
+                      ),
+                    ],
                   ),
-                ],
-              ),
-            );
-          }
-
-          return GridView.builder(
-            padding: const EdgeInsets.all(12),
-            gridDelegate:
-                const SliverGridDelegateWithFixedCrossAxisCount(
-              crossAxisCount: 2,
-              crossAxisSpacing: 10,
-              mainAxisSpacing: 10,
-              childAspectRatio: 0.85,
-            ),
-            itemCount: docs.length,
-            itemBuilder: (_, i) {
-              final data = docs[i].data() as Map<String, dynamic>;
-              final id = docs[i].id;
-              return _PortfolioCard(
-                id: id,
-                uid: uid,
-                url: data['url'] ?? '',
-                type: data['type'] ?? 'image',
-                title: data['title'] ?? '',
-              );
-            },
-          );
-        },
-      ),
+                )
+              : GridView.builder(
+                  padding: const EdgeInsets.all(12),
+                  gridDelegate:
+                      const SliverGridDelegateWithFixedCrossAxisCount(
+                    crossAxisCount: 2,
+                    crossAxisSpacing: 10,
+                    mainAxisSpacing: 10,
+                    childAspectRatio: 0.85,
+                  ),
+                  itemCount: _items.length,
+                  itemBuilder: (_, i) {
+                    final data = _items[i];
+                    return _PortfolioCard(
+                      id: data['id'].toString(),
+                      url: data['url'] as String? ?? '',
+                      type: data['type'] as String? ?? 'image',
+                      title: data['title'] as String? ?? '',
+                      onDeleted: _load,
+                    );
+                  },
+                ),
     );
   }
 
-  void _showAddSheet(BuildContext context, String uid) {
-    showModalBottomSheet(
+  Future<void> _showAddSheet(BuildContext context) async {
+    await showModalBottomSheet(
       context: context,
       isScrollControlled: true,
       backgroundColor: AppColors.surface1,
       shape: const RoundedRectangleBorder(
-          borderRadius:
-              BorderRadius.vertical(top: Radius.circular(20))),
-      builder: (_) => _AddSheet(uid: uid),
+          borderRadius: BorderRadius.vertical(top: Radius.circular(20))),
+      builder: (_) => _AddSheet(uid: _uid),
     );
   }
 }
 
 class _PortfolioCard extends StatelessWidget {
   final String id;
-  final String uid;
   final String url;
   final String type;
   final String title;
+  final VoidCallback onDeleted;
   const _PortfolioCard(
       {required this.id,
-      required this.uid,
       required this.url,
       required this.type,
-      required this.title});
+      required this.title,
+      required this.onDeleted});
 
   @override
   Widget build(BuildContext context) {
@@ -143,9 +158,9 @@ class _PortfolioCard extends StatelessWidget {
               ? CachedNetworkImage(
                   imageUrl: url,
                   fit: BoxFit.cover,
-                  placeholder: (_, _) =>
+                  placeholder: (ctx, url) =>
                       Container(color: AppColors.surface2),
-                  errorWidget: (_, _, _) =>
+                  errorWidget: (ctx, url, err) =>
                       Container(color: AppColors.surface2),
                 )
               : Container(
@@ -205,17 +220,13 @@ class _PortfolioCard extends StatelessWidget {
               onPressed: () => Navigator.pop(context),
               child: const Text('Cancel')),
           TextButton(
-            onPressed: () {
+            onPressed: () async {
               Navigator.pop(context);
-              FirebaseFirestore.instance
-                  .collection('users')
-                  .doc(uid)
-                  .collection('portfolio')
-                  .doc(id)
-                  .delete();
+              await supabase.from('portfolio').delete().eq('id', id);
+              onDeleted();
             },
-            child: const Text('Delete',
-                style: TextStyle(color: Colors.red)),
+            child:
+                const Text('Delete', style: TextStyle(color: Colors.red)),
           ),
         ],
       ),
@@ -256,41 +267,51 @@ class _AddSheetState extends State<_AddSheet> {
           const SnackBar(content: Text('Please enter a title')));
       return;
     }
-
     setState(() => _saving = true);
     String? url;
-
     try {
       if (_file != null) {
         final ext = _file!.path.split('.').last;
-        final ref = FirebaseStorage.instance.ref().child(
-            'portfolio/${widget.uid}/${DateTime.now().millisecondsSinceEpoch}.$ext');
-        await ref.putFile(_file!);
-        url = await ref.getDownloadURL();
+        final path =
+            'portfolio/${widget.uid}/${DateTime.now().millisecondsSinceEpoch}.$ext';
+        final bytes = await _file!.readAsBytes();
+        await supabase.storage.from('portfolio').uploadBinary(
+          path,
+          bytes,
+          fileOptions: FileOptions(
+            contentType:
+                _type == 'image' ? 'image/jpeg' : 'video/mp4',
+            upsert: false,
+          ),
+        );
+        url = supabase.storage.from('portfolio').getPublicUrl(path);
       } else if (_linkCtrl.text.trim().isNotEmpty) {
         url = _linkCtrl.text.trim();
       }
 
       if (url == null) {
-        ScaffoldMessenger.of(context).showSnackBar(const SnackBar(
-            content:
-                Text('Please upload a file or enter a URL')));
+        if (mounted) {
+          ScaffoldMessenger.of(context).showSnackBar(const SnackBar(
+              content: Text('Please upload a file or enter a URL')));
+        }
         setState(() => _saving = false);
         return;
       }
 
-      await FirebaseFirestore.instance
-          .collection('users')
-          .doc(widget.uid)
-          .collection('portfolio')
-          .add({
+      await supabase.from('portfolio').insert({
+        'craftsman_id': widget.uid,
         'url': url,
         'type': _type,
         'title': _titleCtrl.text.trim(),
-        'createdAt': Timestamp.now(),
+        'created_at': DateTime.now().toIso8601String(),
       });
 
       if (mounted) Navigator.pop(context);
+    } catch (e) {
+      if (mounted) {
+        ScaffoldMessenger.of(context)
+            .showSnackBar(SnackBar(content: Text('Failed: $e')));
+      }
     } finally {
       if (mounted) setState(() => _saving = false);
     }
@@ -371,8 +392,7 @@ class _AddSheetState extends State<_AddSheet> {
           decoration: const InputDecoration(
             hintText: 'Paste URL',
             hintStyle: TextStyle(color: AppColors.textTertiary),
-            prefixIcon:
-                Icon(Icons.link, color: AppColors.textTertiary),
+            prefixIcon: Icon(Icons.link, color: AppColors.textTertiary),
             filled: true,
             fillColor: AppColors.surface2,
           ),
@@ -420,24 +440,24 @@ class _TypeBtn extends StatelessWidget {
             color: selected ? AppColors.pink : AppColors.surface2,
             borderRadius: BorderRadius.circular(10),
             border: Border.all(
-                color:
-                    selected ? AppColors.pink : AppColors.border),
+                color: selected ? AppColors.pink : AppColors.border),
           ),
-          child:
-              Row(mainAxisAlignment: MainAxisAlignment.center, children: [
-            Icon(icon,
-                color: selected
-                    ? Colors.white
-                    : AppColors.textSecondary,
-                size: 16),
-            const SizedBox(width: 6),
-            Text(label,
-                style: TextStyle(
+          child: Row(
+              mainAxisAlignment: MainAxisAlignment.center,
+              children: [
+                Icon(icon,
                     color: selected
                         ? Colors.white
                         : AppColors.textSecondary,
-                    fontWeight: FontWeight.w600)),
-          ]),
+                    size: 16),
+                const SizedBox(width: 6),
+                Text(label,
+                    style: TextStyle(
+                        color: selected
+                            ? Colors.white
+                            : AppColors.textSecondary,
+                        fontWeight: FontWeight.w600)),
+              ]),
         ),
       );
 }

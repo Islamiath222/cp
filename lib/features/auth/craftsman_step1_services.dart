@@ -2,7 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 import 'package:google_fonts/google_fonts.dart';
-import 'package:firebase_auth/firebase_auth.dart';
+import '../../core/services/supabase_service.dart';
 import '../../core/theme/app_theme.dart';
 import '../../core/services/providers.dart';
 
@@ -38,7 +38,7 @@ class _CraftsmanStep1ServicesState
 
     setState(() => loading = true);
 
-    final uid = FirebaseAuth.instance.currentUser?.uid;
+    final uid = supabase.auth.currentUser?.id;
     if (uid == null) return;
 
     final firestore = ref.read(firestoreServiceProvider);

@@ -26,8 +26,6 @@ class ChatScreen extends ConsumerStatefulWidget {
 class _ChatScreenState extends ConsumerState<ChatScreen> {
   final _ctrl = TextEditingController();
   final _scrollCtrl = ScrollController();
-  bool _sending = false;
-
   final List<_LocalMsg> _localMessages = [
     _LocalMsg(
         text: 'Hello! I saw your request for electrical work. What exactly needs fixing?',
@@ -59,7 +57,6 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
     final text = _ctrl.text.trim();
     if (text.isEmpty) return;
     setState(() {
-      _sending = true;
       final now = TimeOfDay.now();
       _localMessages.add(_LocalMsg(
         text: text,
@@ -78,7 +75,6 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
           );
     } catch (_) {}
 
-    setState(() => _sending = false);
     Future.delayed(const Duration(milliseconds: 100), () {
       if (_scrollCtrl.hasClients) {
         _scrollCtrl.animateTo(

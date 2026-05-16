@@ -1,5 +1,3 @@
-import 'package:cloud_firestore/cloud_firestore.dart';
-
 enum UserRole { craftsman, customer, admin }
 
 enum BookingStatus { pending, active, completed, cancelled }
@@ -16,80 +14,75 @@ class AppUser {
   final String? photoUrl;
   final String language;
   final String? locationName;
-  final GeoPoint? baseLocation;
   final List<String> serviceAreas;
   final bool homeServiceAvailable;
   final bool realtimeTracking;
   final double ratingAverage;
   final int ratingCount;
-  final int onboardingStep; 
+  final int onboardingStep;
   final List<String> services;
-  
-  
-  
-  
 
   const AppUser({
-  required this.uid,
-  required this.name,
-  required this.email,
-  required this.role,
-  this.photoUrl,
-  this.language = 'en',
-  this.baseLocation,
-  this.serviceAreas = const [],
-  this.homeServiceAvailable = false,
-  this.realtimeTracking = false,
-  this.ratingAverage = 0.0,
-  this.ratingCount = 0,
-  this.locationName,
-  this.onboardingStep = 0, // ✅ ADD THIS
-  this.services = const [],
-});
-  factory AppUser.fromMap(Map<String, dynamic> map, String uid) => AppUser(
+    required this.uid,
+    required this.name,
+    required this.email,
+    required this.role,
+    this.photoUrl,
+    this.language = 'en',
+    this.serviceAreas = const [],
+    this.homeServiceAvailable = false,
+    this.realtimeTracking = false,
+    this.ratingAverage = 0.0,
+    this.ratingCount = 0,
+    this.locationName,
+    this.onboardingStep = 0,
+    this.services = const [],
+  });
+
+  factory AppUser.fromMap(Map<String, dynamic> map, String uid) {
+    List<String> parseList(dynamic v) =>
+        v is List ? List<String>.from(v) : [];
+
+    return AppUser(
       uid: uid,
-      name: map['name'] ?? '',
-      email: map['email'] ?? '',
-      role: map['role'] == 'craftsman'
-          ? UserRole.craftsman
-          : UserRole.customer,
-      photoUrl: map['photoUrl'],
-      language: map['language'] ?? 'en',
-      locationName: map['locationName'], // 👈 ADD THIS
-      baseLocation: map['baseLocation'],
-      serviceAreas: List<String>.from(map['serviceAreas'] ?? []),
-      homeServiceAvailable: map['homeServiceAvailable'] ?? false,
-      realtimeTracking: map['realtimeTracking'] ?? false,
-      ratingAverage: (map['ratingAverage'] ?? 0.0).toDouble(),
-      ratingCount: map['ratingCount'] ?? 0,
-      onboardingStep: map['onboardingStep'] ?? 0, // ✅ ADD THIS LINE
+      name: map['name'] as String? ?? '',
+      email: map['email'] as String? ?? '',
+      role: map['role'] == 'craftsman' ? UserRole.craftsman : UserRole.customer,
+      photoUrl: map['photo_url'] as String? ?? map['photoUrl'] as String?,
+      language: map['language'] as String? ?? 'en',
+      locationName: map['location_name'] as String? ?? map['locationName'] as String?,
+      serviceAreas: parseList(map['service_areas'] ?? map['serviceAreas']),
+      homeServiceAvailable: map['home_service_available'] as bool? ?? map['homeServiceAvailable'] as bool? ?? false,
+      realtimeTracking: map['realtime_tracking'] as bool? ?? map['realtimeTracking'] as bool? ?? false,
+      ratingAverage: (map['rating_average'] ?? map['ratingAverage'] ?? 0.0).toDouble(),
+      ratingCount: (map['rating_count'] ?? map['ratingCount'] ?? 0) as int,
+      onboardingStep: (map['onboarding_step'] ?? map['onboardingStep'] ?? 0) as int,
+      services: parseList(map['skills'] ?? map['services']),
     );
+  }
 
   Map<String, dynamic> toMap() => {
-      'name': name,
-      'email': email,
-      'role': role == UserRole.craftsman ? 'craftsman' : 'customer',
-      'photoUrl': photoUrl,
-      'language': language,
-      'locationName': locationName, // 👈 ADD THIS
-      'baseLocation': baseLocation,
-      'serviceAreas': serviceAreas,
-      'homeServiceAvailable': homeServiceAvailable,
-      'realtimeTracking': realtimeTracking,
-      'ratingAverage': ratingAverage,
-      'ratingCount': ratingCount,
-      'onboardingStep': onboardingStep,
-    };
+        'name': name,
+        'email': email,
+        'role': role == UserRole.craftsman ? 'craftsman' : 'customer',
+        'photo_url': photoUrl ?? '',
+        'location_name': locationName ?? '',
+        'rating_average': ratingAverage,
+        'rating_count': ratingCount,
+        'onboarding_step': onboardingStep,
+        'skills': services,
+      };
 
   AppUser copyWith({
     String? name,
     String? photoUrl,
     String? language,
-    GeoPoint? baseLocation,
+    String? locationName,
     List<String>? serviceAreas,
     bool? homeServiceAvailable,
     bool? realtimeTracking,
     int? onboardingStep,
+    List<String>? services,
   }) =>
       AppUser(
         uid: uid,
@@ -98,13 +91,14 @@ class AppUser {
         name: name ?? this.name,
         photoUrl: photoUrl ?? this.photoUrl,
         language: language ?? this.language,
-        baseLocation: baseLocation ?? this.baseLocation,
+        locationName: locationName ?? this.locationName,
         serviceAreas: serviceAreas ?? this.serviceAreas,
         homeServiceAvailable: homeServiceAvailable ?? this.homeServiceAvailable,
         realtimeTracking: realtimeTracking ?? this.realtimeTracking,
         ratingAverage: ratingAverage,
         ratingCount: ratingCount,
         onboardingStep: onboardingStep ?? this.onboardingStep,
+        services: services ?? this.services,
       );
 }
 
@@ -201,14 +195,21 @@ class ChatMessage {
     required this.read,
   });
 
-  factory ChatMessage.fromMap(Map<String, dynamic> map, String id) =>
-      ChatMessage(
-        id: id,
-        senderId: map['senderId'] ?? '',
-        text: map['text'] ?? '',
-        timestamp: (map['timestamp'] as Timestamp?)?.toDate() ?? DateTime.now(),
-        read: map['read'] ?? false,
-      );
+  factory ChatMessage.fromMap(Map<String, dynamic> map, String id) {
+    DateTime parseDate(dynamic v) {
+      if (v is DateTime) return v;
+      if (v is String) return DateTime.tryParse(v) ?? DateTime.now();
+      return DateTime.now();
+    }
+
+    return ChatMessage(
+      id: id,
+      senderId: map['sender_id'] as String? ?? map['senderId'] as String? ?? '',
+      text: map['text'] as String? ?? '',
+      timestamp: parseDate(map['created_at'] ?? map['timestamp']),
+      read: map['is_read'] as bool? ?? map['read'] as bool? ?? false,
+    );
+  }
 }
 
 class ReviewModel {
@@ -229,6 +230,47 @@ class ReviewModel {
     required this.comment,
     required this.createdAt,
   });
+}
+
+class NotificationModel {
+  final String id;
+  final String recipientId;
+  final String actorId;
+  final String type; // 'like' | 'save'
+  final String postId;
+  final String body;
+  final bool isRead;
+  final DateTime createdAt;
+
+  const NotificationModel({
+    required this.id,
+    required this.recipientId,
+    required this.actorId,
+    required this.type,
+    required this.postId,
+    required this.body,
+    required this.isRead,
+    required this.createdAt,
+  });
+
+  factory NotificationModel.fromMap(Map<String, dynamic> map, String id) {
+    DateTime parseDate(dynamic v) {
+      if (v is DateTime) return v;
+      if (v is String) return DateTime.tryParse(v) ?? DateTime.now();
+      return DateTime.now();
+    }
+
+    return NotificationModel(
+      id: id,
+      recipientId: map['recipient_id'] as String? ?? '',
+      actorId: map['actor_id'] as String? ?? '',
+      type: map['type'] as String? ?? '',
+      postId: map['post_id'] as String? ?? '',
+      body: map['body'] as String? ?? '',
+      isRead: map['is_read'] as bool? ?? false,
+      createdAt: parseDate(map['created_at']),
+    );
+  }
 }
 
 // Accra areas list

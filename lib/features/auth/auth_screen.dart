@@ -6,7 +6,7 @@ import '../../core/theme/app_theme.dart';
 import '../../models/models.dart';
 import '../../core/services/providers.dart';
 import '../../core/widgets/shared_widgets.dart';
-import 'package:firebase_auth/firebase_auth.dart';
+import '../../core/services/supabase_service.dart';
 
 class AuthScreen extends ConsumerStatefulWidget {
   final String role;
@@ -91,7 +91,7 @@ class _AuthScreenState extends ConsumerState<AuthScreen>
 
       if (!mounted) return;
 
-      final uid = FirebaseAuth.instance.currentUser?.uid;
+      final uid = supabase.auth.currentUser?.id;
       if (uid == null) return;
 
       final svc = ref.read(firestoreServiceProvider);
@@ -121,12 +121,15 @@ class _AuthScreenState extends ConsumerState<AuthScreen>
 
   String _friendlyError(String e) {
     if (e.contains('email-already-in-use')) return 'Email already in use.';
-    if (e.contains('wrong-password') || e.contains('invalid-credential'))
+    if (e.contains('wrong-password') || e.contains('invalid-credential')) {
       return 'Incorrect email or password.';
-    if (e.contains('weak-password'))
+    }
+    if (e.contains('weak-password')) {
       return 'Password must be at least 6 characters.';
-    if (e.contains('user-not-found'))
+    }
+    if (e.contains('user-not-found')) {
       return 'No account found for this email.';
+    }
     return 'Something went wrong. Please try again.';
   }
 
@@ -316,24 +319,22 @@ class _AuthScreenState extends ConsumerState<AuthScreen>
                             await ref
                                 .read(authServiceProvider)
                                 .resetPassword(email);
-                            if (mounted) {
-                              ScaffoldMessenger.of(context).showSnackBar(
-                                const SnackBar(
-                                  content: Text('Password reset email sent'),
-                                  backgroundColor: AppColors.green,
-                                ),
-                              );
-                            }
+                            if (!context.mounted) return;
+                            ScaffoldMessenger.of(context).showSnackBar(
+                              const SnackBar(
+                                content: Text('Password reset email sent'),
+                                backgroundColor: AppColors.green,
+                              ),
+                            );
                           } catch (e) {
-                            if (mounted) {
-                              ScaffoldMessenger.of(context).showSnackBar(
-                                const SnackBar(
-                                  content:
-                                      Text('Failed to send reset email'),
-                                  backgroundColor: AppColors.red,
-                                ),
-                              );
-                            }
+                            if (!context.mounted) return;
+                            ScaffoldMessenger.of(context).showSnackBar(
+                              const SnackBar(
+                                content:
+                                    Text('Failed to send reset email'),
+                                backgroundColor: AppColors.red,
+                              ),
+                            );
                           }
                         }
                       },

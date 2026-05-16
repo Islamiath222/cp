@@ -1,18 +1,18 @@
 import 'package:flutter/material.dart';
-import 'package:provider/provider.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 import 'package:cached_network_image/cached_network_image.dart';
 import 'package:intl/intl.dart';
-import '../../core/services/auth_service.dart';
-import '../../core/services/chat_service.dart';
+import '../../core/services/providers.dart';
 import '../../models/message_model.dart';
 
-class CraftsmanMessagesScreen extends StatelessWidget {
+class CraftsmanMessagesScreen extends ConsumerWidget {
   const CraftsmanMessagesScreen({super.key});
 
   @override
-  Widget build(BuildContext context) {
-    final authService = context.read<AuthService>();
+  Widget build(BuildContext context, WidgetRef ref) {
+    final authService = ref.read(authServiceProvider);
+    final chatService = ref.read(chatServiceProvider);
     final user = authService.currentUser;
 
     return Scaffold(
@@ -26,9 +26,7 @@ class CraftsmanMessagesScreen extends StatelessWidget {
       body: user == null
           ? const Center(child: Text('Please log in'))
           : StreamBuilder<List<ChatModel>>(
-              stream: context
-                  .read<ChatService>()
-                  .getUserChatsStream(user.uid),
+              stream: chatService.getUserChatsStream(user.id),
               builder: (context, snapshot) {
                 if (snapshot.connectionState == ConnectionState.waiting) {
                   return const Center(child: CircularProgressIndicator());
@@ -62,19 +60,19 @@ class CraftsmanMessagesScreen extends StatelessWidget {
                 return ListView.separated(
                   padding: const EdgeInsets.symmetric(vertical: 8),
                   itemCount: chats.length,
-                  separatorBuilder: (_, __) =>
+                  separatorBuilder: (_, _) =>
                       const Divider(height: 1, indent: 72),
                   itemBuilder: (context, index) {
                     final chat = chats[index];
                     final otherName = chat.participantNames
-                            .firstWhere((n) => n != user.displayName,
-                                orElse: () => chat.participantNames.first);
-                        
+                            .firstWhere((n) => n != (user.email ?? ''),
+                                orElse: () => chat.participantNames.isNotEmpty ? chat.participantNames.first : 'Unknown');
+
                     final otherPhoto = chat.participantPhotos.isNotEmpty
                         ? chat.participantPhotos.first
                         : null;
                     final otherId = chat.participantIds
-                        .firstWhere((id) => id != user.uid, orElse: () => '');
+                        .firstWhere((id) => id != user.id, orElse: () => '');
 
                     return ListTile(
                       contentPadding:
@@ -82,7 +80,7 @@ class CraftsmanMessagesScreen extends StatelessWidget {
                       leading: CircleAvatar(
                         radius: 26,
                         backgroundColor:
-                            const Color(0xFFFF6B35).withOpacity(0.1),
+                            const Color(0xFFFF6B35).withValues(alpha: 0.1),
                         backgroundImage: otherPhoto != null
                             ? CachedNetworkImageProvider(otherPhoto)
                             : null,
@@ -107,7 +105,7 @@ class CraftsmanMessagesScreen extends StatelessWidget {
                       trailing: chat.lastMessageTime != null
                           ? Text(
                               DateFormat('MMM d').format(
-                                  chat.lastMessageTime!.toDate()),
+                                  chat.lastMessageTime!),
                               style: const TextStyle(
                                   fontSize: 12, color: Colors.grey))
                           : null,

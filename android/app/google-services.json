@@ -1,0 +1,90 @@
+{
+  "project_info": {
+    "project_number": "689269815811",
+    "project_id": "craftpro-a7561",
+    "storage_bucket": "craftpro-a7561.firebasestorage.app"
+  },
+  "client": [
+    {
+      "client_info": {
+        "mobilesdk_app_id": "1:689269815811:android:e072b586233d34b4fcec36",
+        "android_client_info": {
+          "package_name": "com.mycompany.craftpro"
+        }
+      },
+      "oauth_client": [
+        {
+          "client_id": "689269815811-hc0s0798qofa4bbqa1giivqlbelfl46i.apps.googleusercontent.com",
+          "client_type": 1,
+          "android_info": {
+            "package_name": "com.mycompany.craftpro",
+            "certificate_hash": "9bbb3186b2189ef16d8f272bdab59362c395cbb4"
+          }
+        },
+        {
+          "client_id": "689269815811-ogu8lsok2rf8tes73ngurr1na3h33qhv.apps.googleusercontent.com",
+          "client_type": 3
+        }
+      ],
+      "api_key": [
+        {
+          "current_key": "AIzaSyAh7ytqtSD0aOAY1sgKzV-IjeLJmeVpX8k"
+        }
+      ],
+      "services": {
+        "appinvite_service": {
+          "other_platform_oauth_client": [
+            {
+              "client_id": "689269815811-ogu8lsok2rf8tes73ngurr1na3h33qhv.apps.googleusercontent.com",
+              "client_type": 3
+            },
+            {
+              "client_id": "689269815811-2sc4rq1bcko2uv76seg7i7lbsr797hnp.apps.googleusercontent.com",
+              "client_type": 2,
+              "ios_info": {
+                "bundle_id": "com.mycompany.craftpro"
+              }
+            }
+          ]
+        }
+      }
+    },
+    {
+      "client_info": {
+        "mobilesdk_app_id": "1:689269815811:android:74e6da836c9246cffcec36",
+        "android_client_info": {
+          "package_name": "com.yourcompany.craftpro"
+        }
+      },
+      "oauth_client": [
+        {
+          "client_id": "689269815811-ogu8lsok2rf8tes73ngurr1na3h33qhv.apps.googleusercontent.com",
+          "client_type": 3
+        }
+      ],
+      "api_key": [
+        {
+          "current_key": "AIzaSyAh7ytqtSD0aOAY1sgKzV-IjeLJmeVpX8k"
+        }
+      ],
+      "services": {
+        "appinvite_service": {
+          "other_platform_oauth_client": [
+            {
+              "client_id": "689269815811-ogu8lsok2rf8tes73ngurr1na3h33qhv.apps.googleusercontent.com",
+              "client_type": 3
+            },
+            {
+              "client_id": "689269815811-2sc4rq1bcko2uv76seg7i7lbsr797hnp.apps.googleusercontent.com",
+              "client_type": 2,
+              "ios_info": {
+                "bundle_id": "com.mycompany.craftpro"
+              }
+            }
+          ]
+        }
+      }
+    }
+  ],
+  "configuration_version": "1"
+}

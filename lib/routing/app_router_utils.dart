@@ -1,9 +1,9 @@
 import 'package:flutter/material.dart';
 import 'package:go_router/go_router.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
-import 'package:firebase_auth/firebase_auth.dart';
+import '../core/services/supabase_service.dart';
 
-import '../core/services/providers.dart';
+
 import '../features/auth/splash_screen.dart';
 import '../features/auth/login_screen.dart';
 import '../features/auth/register_screen.dart';
@@ -14,43 +14,33 @@ import '../features/customer/craftsman_detail_screen.dart';
 import '../features/customer/saved_posts_screen.dart';
 import '../features/customer/customer_messages_screen.dart';
 import '../features/craftsman/craftsman_home_screen.dart';
+import '../features/craftsman/craftsman_profile_screen.dart';
 import '../features/craftsman/create_post_screen.dart';
 import '../features/portfolio/portfolio_screen.dart';
 import '../features/craftsman/craftsman_messages_screen.dart';
 import '../features/chat/chat_screen_shared.dart';
 import '../features/auth/edit_profile_screen.dart';
 import '../features/admin/admin_dashboard_screen.dart';
+import '../features/auth/location_setup_screen.dart';
 
 
 final appRouterProvider = Provider<GoRouter>((ref) {
-  final notifier = _AuthNotifier();
-  FirebaseAuth.instance.authStateChanges().listen((_) => notifier.notify());
-
   return GoRouter(
     initialLocation: '/splash',
-    refreshListenable: notifier,
-    redirect: (context, state) async {
-      final user = FirebaseAuth.instance.currentUser;
+    redirect: (context, state) {
+      final user = supabase.auth.currentUser;
       final loc = state.matchedLocation;
 
+      // Always allow splash through
       if (loc == '/splash') return null;
 
       if (user == null) {
+        // Not logged in — only allow auth pages
         if (loc.startsWith('/auth')) return null;
         return '/auth/login';
-      }
-
-      if (loc == '/auth/login' || loc == '/auth/register') {
-        try {
-          final svc = ref.read(firestoreServiceProvider);
-          final appUser = await svc.getUser(user.uid);
-          if (appUser == null) return null;
-          if (appUser.role.name == 'craftsman') return '/craftsman/home';
-          if (appUser.role.name == 'admin') return '/admin/dashboard';
-          return '/customer/home';
-        } catch (_) {
-          return null;
-        }
+      } else {
+        // Logged in — redirect away from auth pages back to splash (which re-routes by role)
+        if (loc.startsWith('/auth')) return '/splash';
       }
 
       return null;
@@ -81,10 +71,8 @@ final appRouterProvider = Provider<GoRouter>((ref) {
         builder: (_, _) => const EditProfileScreen(),
       ),
       GoRoute(
-        path: '/craftsman/:id',
-        builder: (_, state) => CraftsmanDetailScreen(
-          craftsmanId: state.pathParameters['id']!,
-        ),
+        path: '/location',
+        builder: (_, _) => const LocationSetupScreen(),
       ),
       GoRoute(
         path: '/chat/:chatId',
@@ -134,7 +122,7 @@ final appRouterProvider = Provider<GoRouter>((ref) {
           ),
           GoRoute(
             path: '/craftsman/profile',
-            builder: (_, _) => const CustomerProfileScreen(),
+            builder: (_, _) => const CraftsmanProfileScreen(),
           ),
         ],
       ),
@@ -142,6 +130,14 @@ final appRouterProvider = Provider<GoRouter>((ref) {
       GoRoute(
         path: '/craftsman/create-post',
         builder: (_, _) => const CreatePostScreen(),
+      ),
+
+      // Must be AFTER ShellRoutes so '/craftsman/home' etc. are matched first
+      GoRoute(
+        path: '/craftsman/:id',
+        builder: (_, state) => CraftsmanDetailScreen(
+          craftsmanId: state.pathParameters['id']!,
+        ),
       ),
     ],
     errorBuilder: (context, state) => Scaffold(
@@ -164,9 +160,6 @@ final appRouterProvider = Provider<GoRouter>((ref) {
   );
 });
 
-class _AuthNotifier extends ChangeNotifier {
-  void notify() => notifyListeners();
-}
 
 class CustomerShell extends StatefulWidget {
   final Widget child;

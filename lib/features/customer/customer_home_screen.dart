@@ -1,10 +1,8 @@
 import 'package:flutter/material.dart';
 import 'package:go_router/go_router.dart';
-import 'package:provider/provider.dart';
 import 'package:cached_network_image/cached_network_image.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../../core/services/providers.dart';
-import '../../core/services/post_service.dart';
 import '../../models/post_model.dart';
 import '../../models/user_model.dart';
 import '../../core/theme/app_theme.dart';
@@ -30,9 +28,9 @@ class _CustomerHomeScreenState extends ConsumerState<CustomerHomeScreen> {
   final user = ref.read(currentUserProvider).asData?.value;
   if (user?.locationName != null) {
     setState(() => _userLocation = LocationData(
-          latitude: user!.baseLocation?.latitude ?? 0.0,
-          longitude: user.baseLocation?.longitude ?? 0.0,
-          address: user.locationName ?? '',
+          latitude: 0.0,
+          longitude: 0.0,
+          address: user!.locationName ?? '',
           city: user.locationName ?? '',
           country: '',
         ));
@@ -80,7 +78,7 @@ final List<String> _crafts = [
 
   @override
   Widget build(BuildContext context) {
-    final postService = context.read<PostService>();
+    final postService = ref.read(postServiceProvider);
     final user = ref.watch(currentUserProvider).asData?.value;
 
     return Scaffold(
@@ -132,7 +130,7 @@ final List<String> _crafts = [
                         ),
                       ),
                       GestureDetector(
-                        onTap: () => context.push('/customer/profile'),
+                        onTap: () => context.go('/customer/profile'),
                         child: CircleAvatar(
                           radius: 22,
                           backgroundColor: AppColors.pink.withValues(alpha: 0.1),
@@ -271,13 +269,19 @@ final List<String> _crafts = [
                           onCraftsmanTap: () =>
                               context.push('/craftsman/${posts[index].craftsmanId}'),
                           onMessageTap: () async {
-                            // Create/get chat and navigate
+                            final uid = user?.uid ?? '';
+                            if (uid.isEmpty) return;
+                            final post = posts[index];
+                            final chatId = await ref
+                                .read(chatServiceProvider)
+                                .getOrCreateChat(
+                                  currentUserId: uid,
+                                  otherUserId: post.craftsmanId,
+                                  otherUserName: post.craftsmanName,
+                                );
+                            if (!context.mounted) return;
                             context.push(
-                              '/chat/new',
-                              extra: {
-                                'recipientId': posts[index].craftsmanId,
-                                'recipientName': posts[index].craftsmanName,
-                              },
+                              '/chat/$chatId?name=${Uri.encodeComponent(post.craftsmanName)}&recipientId=${post.craftsmanId}',
                             );
                           },
                         );

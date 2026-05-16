@@ -2,10 +2,10 @@ import 'package:flutter/material.dart';
 import 'package:go_router/go_router.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../../core/services/providers.dart';
+import '../../core/services/supabase_service.dart';
 import '../../core/theme/app_theme.dart';
 import '../../core/widgets/custom_text_field.dart';
 import '../../core/widgets/loading_button.dart';
-import '../../models/models.dart';
 
 class LoginScreen extends ConsumerStatefulWidget {
   const LoginScreen({super.key});
@@ -34,22 +34,50 @@ class _LoginScreenState extends ConsumerState<LoginScreen> {
     setState(() => _isLoading = true);
 
     try {
-      final authService = ref.read(authServiceProvider);
-      await authService.signIn(
-        email: _emailController.text.trim(),
-        password: _passwordController.text,
-      );
+      final response = await ref.read(authServiceProvider).signIn(
+            email: _emailController.text.trim(),
+            password: _passwordController.text,
+          );
 
       if (!mounted) return;
 
-      
-      final userAsync = await ref.read(currentUserProvider.future);
+      final uid = response.user!.id;
+      final email = response.user!.email ?? '';
+      final displayName = _emailController.text.split('@').first;
+
+      final row = await supabase
+          .from('users')
+          .select('role')
+          .eq('id', uid)
+          .maybeSingle()
+          .timeout(const Duration(seconds: 20));
 
       if (!mounted) return;
 
-      if (userAsync?.role == UserRole.craftsman) {
+      String role;
+      if (row == null) {
+        // First sign-in with no Supabase profile — create a default one
+        await supabase.from('users').insert({
+          'id': uid,
+          'name': displayName,
+          'email': email,
+          'role': 'customer',
+          'photo_url': '',
+          'location_name': '',
+          'rating_average': 0.0,
+          'rating_count': 0,
+          'onboarding_step': 0,
+          'skills': [],
+        });
+        role = 'customer';
+      } else {
+        role = row['role'] as String? ?? 'customer';
+      }
+
+      if (!mounted) return;
+      if (role == 'craftsman') {
         context.go('/craftsman/home');
-      } else if (userAsync?.role == UserRole.admin) {
+      } else if (role == 'admin') {
         context.go('/admin/dashboard');
       } else {
         context.go('/customer/home');
@@ -69,11 +97,17 @@ class _LoginScreenState extends ConsumerState<LoginScreen> {
   }
 
   String _friendlyError(String e) {
-    if (e.contains('wrong-password') || e.contains('invalid-credential'))
+    if (e.contains('Invalid login credentials') || e.contains('invalid_credentials')) {
       return 'Incorrect email or password.';
-    if (e.contains('user-not-found')) return 'No account found for this email.';
-    if (e.contains('too-many-requests')) return 'Too many attempts. Try again later.';
-    return 'Something went wrong. Please try again.';
+    }
+    if (e.contains('Email not confirmed')) { return 'Please confirm your email first.'; }
+    if (e.contains('too many requests') || e.contains('rate limit')) {
+      return 'Too many attempts. Try again later.';
+    }
+    if (e.contains('network') || e.contains('timeout') || e.contains('unreachable')) {
+      return 'Network error — check your connection and try again.';
+    }
+    return e.replaceAll('AuthException: ', '').replaceAll('Exception: ', '');
   }
 
   @override
@@ -159,9 +193,10 @@ class _LoginScreenState extends ConsumerState<LoginScreen> {
                         prefixIcon: Icons.email_outlined,
                         keyboardType: TextInputType.emailAddress,
                         validator: (v) {
-                          if (v == null || v.isEmpty)
+                          if (v == null || v.isEmpty) {
                             return 'Please enter your email';
-                          if (!v.contains('@')) return 'Enter a valid email';
+                          }
+                          if (!v.contains('@')) { return 'Enter a valid email'; }
                           return null;
                         },
                       ),
@@ -184,8 +219,9 @@ class _LoginScreenState extends ConsumerState<LoginScreen> {
                               () => _passwordVisible = !_passwordVisible),
                         ),
                         validator: (v) {
-                          if (v == null || v.isEmpty)
+                          if (v == null || v.isEmpty) {
                             return 'Please enter your password';
+                          }
                           return null;
                         },
                       ),
@@ -275,13 +311,13 @@ class _LoginScreenState extends ConsumerState<LoginScreen> {
                 await ref
                     .read(authServiceProvider)
                     .resetPassword(emailController.text.trim());
-                if (!mounted) return;
+                if (!context.mounted) return;
                 ScaffoldMessenger.of(context).showSnackBar(const SnackBar(
                   content: Text('Reset link sent! Check your email.'),
                   backgroundColor: AppColors.green,
                 ));
               } catch (e) {
-                if (!mounted) return;
+                if (!context.mounted) return;
                 ScaffoldMessenger.of(context).showSnackBar(SnackBar(
                   content: Text('Failed: $e'),
                   backgroundColor: AppColors.red,

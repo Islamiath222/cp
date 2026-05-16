@@ -1,0 +1,6 @@
+{
+  "command": "tail -f \"C:\\Users\\HP\\AppData\\Local\\Temp\\claude\\c--Users-HP-craftpro-cp\\8bc54aac-6d11-45c2-830b-ca12005a725a\\tasks\\bptkxejw3.output\" | grep -E --line-buffered \"Built|Installing|Syncing|Flutter run key|Error:|failed|FAILURE\"",
+  "description": "Flutter run on Samsung SM A536E",
+  "timeout_ms": 300000,
+  "persistent": false
+}

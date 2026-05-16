@@ -1,4 +1,4 @@
-// =============================================================
+﻿// =============================================================
 //  CraftPro — Craftsman Dashboard (FULL — updated)
 //  File: lib/screens/craftsman/craftsman_dashboard.dart
 // =============================================================
@@ -9,16 +9,11 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 import 'package:google_fonts/google_fonts.dart';
 
-import 'package:firebase_auth/firebase_auth.dart';
-import 'package:firebase_storage/firebase_storage.dart';
-import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:image_picker/image_picker.dart';
-import 'package:cached_network_image/cached_network_image.dart';
+import '../../core/services/supabase_service.dart';
 import '../../core/theme/app_theme.dart';
-import '../../models/models.dart';
 import '../../core/services/providers.dart';
 import '../../core/widgets/shared_widgets.dart';
-import '../../features/craftsman/create_post_page.dart';
 
 // =============================================================
 //  MAIN DASHBOARD SHELL
@@ -166,9 +161,9 @@ class _CraftsmanHome extends ConsumerWidget {
                         TextSpan(
                           text: userAsync.when(
                             data: (u) =>
-                                u?.name?.split(' ').first ?? 'Craftsman',
+                                u?.name.split(' ').first ?? 'Craftsman',
                             loading: () => '',
-                            error: (_, __) => 'Craftsman',
+                            error: (_, _) => 'Craftsman',
                           ),
                           style: const TextStyle(color: AppColors.pink),
                         ),
@@ -767,44 +762,43 @@ class _CreatePostPageState extends State<CreatePostPage> {
     setState(() => _posting = true);
 
     try {
-      final uid = FirebaseAuth.instance.currentUser?.uid;
+      final uid = supabase.auth.currentUser?.id;
       if (uid == null) throw Exception('Not signed in');
 
-      // 1. Upload all files to Firebase Storage
-      final List<String> uploadedUrls = [];
-      final List<bool> videoFlags = [];
-
+      // 1. Upload all files to Supabase Storage
+      final imageUrls = <String>[];
+      final videoUrls = <String>[];
       for (final item in _media) {
         final ext = item.isVideo ? 'mp4' : 'jpg';
-        final ref = FirebaseStorage.instance.ref(
-            'posts/$uid/${DateTime.now().millisecondsSinceEpoch}_${uploadedUrls.length}.$ext');
-        await ref.putFile(File(item.file.path));
-        uploadedUrls.add(await ref.getDownloadURL());
-        videoFlags.add(item.isVideo);
+        final path = '$uid/${DateTime.now().millisecondsSinceEpoch}_${imageUrls.length + videoUrls.length}.$ext';
+        await supabase.storage.from('posts').upload(path, File(item.file.path));
+        final url = supabase.storage.from('posts').getPublicUrl(path);
+        item.isVideo ? videoUrls.add(url) : imageUrls.add(url);
       }
 
       // 2. Pull craftsman profile data
-      final userDoc = await FirebaseFirestore.instance
-          .collection('users')
-          .doc(uid)
-          .get();
-      final data = userDoc.data() ?? {};
-      final services = data['services'] as List?;
+      final data = await supabase
+          .from('users')
+          .select()
+          .eq('id', uid)
+          .maybeSingle() ?? {};
 
       // 3. Save post document
-      await FirebaseFirestore.instance.collection('posts').add({
-        'craftsmanId': uid,
-        'craftsmanName': data['name'] ?? '',
-        'craftsmanSpecialty':
-            services?.isNotEmpty == true ? services!.first : '',
-        'craftsmanLocation': data['locationName'] ?? '',
-        'serviceAreas':
-            List<String>.from(data['serviceAreas'] ?? []),
-        'imageUrls': uploadedUrls,
-        'isVideo': videoFlags,
+      await supabase.from('posts').insert({
+        'craftsman_id': uid,
+        'craftsman_name': data['name'] ?? '',
+        'craftsman_image': data['photo_url'] ?? '',
+        'craft_type': data['craft_type'] ?? '',
+        'title': '',
         'caption': _captionCtrl.text.trim(),
-        'likes': 0,
-        'createdAt': FieldValue.serverTimestamp(),
+        'image_urls': imageUrls,
+        'video_urls': videoUrls,
+        'likes': <String>[],
+        'saves': <String>[],
+        'latitude': 0.0,
+        'longitude': 0.0,
+        'address': data['location_name'] ?? '',
+        'city': data['location_name'] ?? '',
       });
 
       if (mounted) {
@@ -1173,428 +1167,6 @@ class _SourceTile extends StatelessWidget {
   }
 }
 
-// =============================================================
-//  CUSTOMER POST FEED PAGE
-//  Wire this into your customer-side discover / home screen.
-//  e.g. Navigator.push(context, MaterialPageRoute(
-//           builder: (_) => const CustomerPostFeedPage()))
-// =============================================================
-
-// ── Post data model ────────────────────────────────────────────
-class CraftPost {
-  final String id;
-  final String craftsmanId;
-  final String craftsmanName;
-  final String craftsmanSpecialty;
-  final String craftsmanLocation;
-  final List<String> imageUrls;
-  final List<bool> isVideo;
-  final String caption;
-  final int likes;
-  final DateTime createdAt;
-
-  const CraftPost({
-    required this.id,
-    required this.craftsmanId,
-    required this.craftsmanName,
-    required this.craftsmanSpecialty,
-    required this.craftsmanLocation,
-    required this.imageUrls,
-    required this.isVideo,
-    required this.caption,
-    required this.likes,
-    required this.createdAt,
-  });
-
-  factory CraftPost.fromFirestore(DocumentSnapshot doc) {
-    final d = doc.data() as Map<String, dynamic>;
-    final urls = List<String>.from(d['imageUrls'] ?? []);
-    final videos = List<bool>.from(
-        d['isVideo'] ?? List.generate(urls.length, (_) => false));
-    return CraftPost(
-      id: doc.id,
-      craftsmanId: d['craftsmanId'] ?? '',
-      craftsmanName: d['craftsmanName'] ?? '',
-      craftsmanSpecialty: d['craftsmanSpecialty'] ?? '',
-      craftsmanLocation: d['craftsmanLocation'] ?? '',
-      imageUrls: urls,
-      isVideo: videos,
-      caption: d['caption'] ?? '',
-      likes: (d['likes'] ?? 0) as int,
-      createdAt: (d['createdAt'] as Timestamp?)?.toDate() ?? DateTime.now(),
-    );
-  }
-}
-
-class CustomerPostFeedPage extends StatelessWidget {
-  const CustomerPostFeedPage({super.key});
-
-  @override
-  Widget build(BuildContext context) {
-    return Scaffold(
-      backgroundColor: AppColors.black,
-      appBar: AppBar(
-        backgroundColor: AppColors.surface1,
-        iconTheme: const IconThemeData(color: AppColors.pink),
-        title: Text('Discover Craftsmen',
-            style: GoogleFonts.syne(
-                color: AppColors.textPrimary, fontWeight: FontWeight.w700)),
-      ),
-      body: StreamBuilder<QuerySnapshot>(
-        stream: FirebaseFirestore.instance
-            .collection('posts')
-            .orderBy('createdAt', descending: true)
-            .limit(50)
-            .snapshots(),
-        builder: (context, snapshot) {
-          if (snapshot.connectionState == ConnectionState.waiting) {
-            return const Center(
-                child: CircularProgressIndicator(color: AppColors.pink));
-          }
-          if (snapshot.hasError) {
-            return Center(
-              child: Text('Error loading posts',
-                  style: GoogleFonts.dmSans(
-                      color: AppColors.textSecondary)),
-            );
-          }
-          final docs = snapshot.data?.docs ?? [];
-          if (docs.isEmpty) {
-            return Center(
-              child: Column(
-                mainAxisAlignment: MainAxisAlignment.center,
-                children: [
-                  const Icon(Icons.photo_library_outlined,
-                      color: AppColors.textTertiary, size: 40),
-                  const SizedBox(height: 16),
-                  Text('No posts yet',
-                      style: GoogleFonts.syne(
-                          color: AppColors.textSecondary, fontSize: 16)),
-                  const SizedBox(height: 6),
-                  Text('Check back soon!',
-                      style: GoogleFonts.dmSans(
-                          color: AppColors.textTertiary, fontSize: 13)),
-                ],
-              ),
-            );
-          }
-          final posts = docs.map(CraftPost.fromFirestore).toList();
-          return ListView.separated(
-            padding: const EdgeInsets.symmetric(vertical: 12),
-            itemCount: posts.length,
-            separatorBuilder: (_, __) => const SizedBox(height: 12),
-            itemBuilder: (_, i) => _PostCard(post: posts[i]),
-          );
-        },
-      ),
-    );
-  }
-}
-
-// ── Post card ──────────────────────────────────────────────────
-class _PostCard extends StatefulWidget {
-  final CraftPost post;
-  const _PostCard({required this.post});
-
-  @override
-  State<_PostCard> createState() => _PostCardState();
-}
-
-class _PostCardState extends State<_PostCard> {
-  bool _liked = false;
-  late int _likes;
-  int _currentImage = 0;
-
-  @override
-  void initState() {
-    super.initState();
-    _likes = widget.post.likes;
-  }
-
-  void _toggleLike() {
-    setState(() {
-      _liked = !_liked;
-      _likes += _liked ? 1 : -1;
-    });
-    // TODO: update Firestore likes with a transaction
-  }
-
-  String _timeAgo(DateTime dt) {
-    final diff = DateTime.now().difference(dt);
-    if (diff.inMinutes < 1) return 'Just now';
-    if (diff.inMinutes < 60) return '${diff.inMinutes}m ago';
-    if (diff.inHours < 24) return '${diff.inHours}h ago';
-    if (diff.inDays < 7) return '${diff.inDays}d ago';
-    return '${dt.day}/${dt.month}/${dt.year}';
-  }
-
-  @override
-  Widget build(BuildContext context) {
-    final post = widget.post;
-    final hasMedia = post.imageUrls.isNotEmpty;
-
-    return Container(
-      margin: const EdgeInsets.symmetric(horizontal: 16),
-      decoration: BoxDecoration(
-        color: AppColors.surface1,
-        borderRadius: BorderRadius.circular(20),
-        border: Border.all(color: AppColors.border, width: 0.5),
-      ),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          // ── Header ─────────────────────────────────────────
-          Padding(
-            padding: const EdgeInsets.fromLTRB(14, 14, 14, 10),
-            child: Row(
-              children: [
-                Container(
-                  width: 42, height: 42,
-                  decoration: BoxDecoration(
-                    color: AppColors.surface2,
-                    shape: BoxShape.circle,
-                    border: Border.all(color: AppColors.pink, width: 1.5),
-                  ),
-                  child: Center(
-                    child: Text(
-                        post.craftsmanName.isNotEmpty
-                            ? post.craftsmanName[0]
-                            : '?',
-                        style: GoogleFonts.syne(
-                            color: AppColors.pink,
-                            fontWeight: FontWeight.w700,
-                            fontSize: 16)),
-                  ),
-                ),
-                const SizedBox(width: 10),
-                Expanded(
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      Text(post.craftsmanName,
-                          style: GoogleFonts.dmSans(
-                              color: AppColors.textPrimary,
-                              fontSize: 13,
-                              fontWeight: FontWeight.w600)),
-                      Row(
-                        children: [
-                          if (post.craftsmanSpecialty.isNotEmpty) ...[
-                            Text(post.craftsmanSpecialty,
-                                style: GoogleFonts.dmSans(
-                                    color: AppColors.pink, fontSize: 10)),
-                            Text(' · ',
-                                style: GoogleFonts.dmSans(
-                                    color: AppColors.textTertiary,
-                                    fontSize: 10)),
-                          ],
-                          const Icon(Icons.location_on_outlined,
-                              color: AppColors.textTertiary, size: 9),
-                          const SizedBox(width: 3),
-                          Text(post.craftsmanLocation,
-                              style: GoogleFonts.dmSans(
-                                  color: AppColors.textTertiary,
-                                  fontSize: 10)),
-                        ],
-                      ),
-                    ],
-                  ),
-                ),
-                Text(_timeAgo(post.createdAt),
-                    style: GoogleFonts.dmSans(
-                        color: AppColors.textTertiary, fontSize: 10)),
-              ],
-            ),
-          ),
-
-          // ── Media carousel ──────────────────────────────────
-          if (hasMedia) ...[
-            SizedBox(
-              height: 260,
-              child: PageView.builder(
-                itemCount: post.imageUrls.length,
-                onPageChanged: (i) => setState(() => _currentImage = i),
-                itemBuilder: (_, i) {
-                  final isVid = i < post.isVideo.length && post.isVideo[i];
-                  return Stack(
-                    fit: StackFit.expand,
-                    children: [
-                      CachedNetworkImage(
-                        imageUrl: post.imageUrls[i],
-                        fit: BoxFit.cover,
-                        placeholder: (_, __) => Container(
-                            color: AppColors.surface2,
-                            child: const Center(
-                                child: CircularProgressIndicator(
-                                    color: AppColors.pink, strokeWidth: 2))),
-                        errorWidget: (_, __, ___) => Container(
-                            color: AppColors.surface2,
-                            child: const Center(
-                                child: Icon(
-                                    Icons.warning_amber_outlined,
-                                    color: AppColors.textTertiary))),
-                      ),
-                      if (isVid)
-                        const Center(
-                          child: Icon(Icons.play_circle_outline,
-                              color: Colors.white, size: 48),
-                        ),
-                      // Image counter pill
-                      if (post.imageUrls.length > 1)
-                        Positioned(
-                          bottom: 10, right: 12,
-                          child: Container(
-                            padding: const EdgeInsets.symmetric(
-                                horizontal: 8, vertical: 3),
-                            decoration: BoxDecoration(
-                                color: Colors.black54,
-                                borderRadius: BorderRadius.circular(50)),
-                            child: Text(
-                                '${i + 1} / ${post.imageUrls.length}',
-                                style: GoogleFonts.dmSans(
-                                    color: Colors.white,
-                                    fontSize: 10,
-                                    fontWeight: FontWeight.w600)),
-                          ),
-                        ),
-                    ],
-                  );
-                },
-              ),
-            ),
-            // Dots indicator
-            if (post.imageUrls.length > 1)
-              Padding(
-                padding: const EdgeInsets.symmetric(vertical: 8),
-                child: Row(
-                  mainAxisAlignment: MainAxisAlignment.center,
-                  children:
-                      List.generate(post.imageUrls.length, (i) {
-                    return AnimatedContainer(
-                      duration: const Duration(milliseconds: 200),
-                      margin: const EdgeInsets.symmetric(horizontal: 3),
-                      width: _currentImage == i ? 16 : 6,
-                      height: 6,
-                      decoration: BoxDecoration(
-                        color: _currentImage == i
-                            ? AppColors.pink
-                            : AppColors.border,
-                        borderRadius: BorderRadius.circular(3),
-                      ),
-                    );
-                  }),
-                ),
-              ),
-          ],
-
-          // ── Caption ────────────────────────────────────────
-          if (post.caption.isNotEmpty)
-            Padding(
-              padding:
-                  EdgeInsets.fromLTRB(14, hasMedia ? 4 : 0, 14, 0),
-              child: Text(post.caption,
-                  style: GoogleFonts.dmSans(
-                      color: AppColors.textPrimary,
-                      fontSize: 13,
-                      height: 1.5)),
-            ),
-
-          // ── Actions row ────────────────────────────────────
-          Padding(
-            padding: const EdgeInsets.fromLTRB(10, 10, 14, 14),
-            child: Row(
-              children: [
-                // Like
-                GestureDetector(
-                  onTap: _toggleLike,
-                  child: AnimatedContainer(
-                    duration: const Duration(milliseconds: 150),
-                    padding: const EdgeInsets.symmetric(
-                        horizontal: 12, vertical: 7),
-                    decoration: BoxDecoration(
-                      color: _liked
-                          ? AppColors.pink.withValues(alpha: 0.12)
-                          : Colors.transparent,
-                      borderRadius: BorderRadius.circular(50),
-                    ),
-                    child: Row(
-                      children: [
-                        Icon(
-                          _liked
-                              ? Icons.favorite
-                              : Icons.favorite_border,
-                          color: _liked
-                              ? AppColors.pink
-                              : AppColors.textSecondary,
-                          size: 15,
-                        ),
-                        const SizedBox(width: 6),
-                        Text('$_likes',
-                            style: GoogleFonts.dmSans(
-                                color: _liked
-                                    ? AppColors.pink
-                                    : AppColors.textSecondary,
-                                fontSize: 12,
-                                fontWeight: FontWeight.w600)),
-                      ],
-                    ),
-                  ),
-                ),
-                const SizedBox(width: 4),
-                // Message
-                GestureDetector(
-                  onTap: () {
-                    // TODO: navigate to chat with this craftsman
-                  },
-                  child: Container(
-                    padding: const EdgeInsets.symmetric(
-                        horizontal: 12, vertical: 7),
-                    child: Row(
-                      children: [
-                        const Icon(Icons.chat_bubble_outline,
-                            color: AppColors.textSecondary, size: 15),
-                        const SizedBox(width: 6),
-                        Text('Message',
-                            style: GoogleFonts.dmSans(
-                                color: AppColors.textSecondary,
-                                fontSize: 12)),
-                      ],
-                    ),
-                  ),
-                ),
-                const Spacer(),
-                // Book Now
-                GestureDetector(
-                  onTap: () {
-                    // TODO: navigate to booking flow
-                  },
-                  child: Container(
-                    padding: const EdgeInsets.symmetric(
-                        horizontal: 16, vertical: 8),
-                    decoration: BoxDecoration(
-                      color: AppColors.pink,
-                      borderRadius: BorderRadius.circular(50),
-                      boxShadow: [
-                        BoxShadow(
-                            color: AppColors.pink.withValues(alpha: 0.3),
-                            blurRadius: 8,
-                            offset: const Offset(0, 3))
-                      ],
-                    ),
-                    child: Text('Book Now',
-                        style: GoogleFonts.dmSans(
-                            color: Colors.white,
-                            fontSize: 11,
-                            fontWeight: FontWeight.w700)),
-                  ),
-                ),
-              ],
-            ),
-          ),
-        ],
-      ),
-    );
-  }
-}
 
 // =============================================================
 //  NOTIFICATIONS PAGE
@@ -1616,7 +1188,7 @@ class _NotifItem {
   final String type;
   bool read;
   bool awaitingConfirmation;
-  bool confirmed;
+  bool confirmed = false;
 
   _NotifItem({
     required this.id,
@@ -1628,7 +1200,6 @@ class _NotifItem {
     required this.type,
     this.read = false,
     this.awaitingConfirmation = false,
-    this.confirmed = false,
   });
 }
 
@@ -1703,7 +1274,7 @@ class _NotificationsPageState extends State<_NotificationsPage> {
       body: ListView.separated(
         padding: const EdgeInsets.all(16),
         itemCount: _notifs.length,
-        separatorBuilder: (_, __) => const SizedBox(height: 8),
+        separatorBuilder: (_, _) => const SizedBox(height: 8),
         itemBuilder: (_, i) {
           final n = _notifs[i];
           return GestureDetector(
@@ -1877,7 +1448,7 @@ class _MessagesPage extends StatelessWidget {
       body: ListView.separated(
         padding: const EdgeInsets.symmetric(vertical: 8),
         itemCount: _convos.length,
-        separatorBuilder: (_, __) =>
+        separatorBuilder: (_, _) =>
             Divider(color: AppColors.border, height: 0.5, thickness: 0.5),
         itemBuilder: (_, i) {
           final c = _convos[i];
@@ -2154,7 +1725,7 @@ class _CustomersPageState extends State<_CustomersPage> {
       body: ListView.separated(
         padding: const EdgeInsets.all(16),
         itemCount: _requests.length,
-        separatorBuilder: (_, __) => const SizedBox(height: 10),
+        separatorBuilder: (_, _) => const SizedBox(height: 10),
         itemBuilder: (_, i) {
           final r = _requests[i];
           return Container(
@@ -2669,7 +2240,7 @@ class _SettingsToggle extends StatelessWidget {
             style: GoogleFonts.dmSans(
                 color: AppColors.textPrimary, fontSize: 13)),
         trailing: Switch(
-            value: value, onChanged: onChanged, activeColor: AppColors.pink),
+            value: value, onChanged: onChanged, activeThumbColor: AppColors.pink),
       );
 }
 
@@ -2836,7 +2407,7 @@ class _EditAccountPageState extends State<_EditAccountPage> {
                   Switch(
                     value: _homeService,
                     onChanged: (v) => setState(() => _homeService = v),
-                    activeColor: AppColors.pink,
+                    activeThumbColor: AppColors.pink,
                   ),
                 ],
               ),
@@ -2946,7 +2517,7 @@ class _PaymentHistoryPage extends StatelessWidget {
             child: ListView.separated(
               padding: const EdgeInsets.symmetric(horizontal: 16),
               itemCount: _payments.length,
-              separatorBuilder: (_, __) => const SizedBox(height: 8),
+              separatorBuilder: (_, _) => const SizedBox(height: 8),
               itemBuilder: (_, i) {
                 final p = _payments[i];
                 final isPending = p.$4 == 'pending';

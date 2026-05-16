@@ -1,29 +1,30 @@
 import 'package:flutter/foundation.dart';
-import 'package:cloud_firestore/cloud_firestore.dart';
 import '../../models/message_model.dart';
+import 'supabase_service.dart';
 
 class ChatService extends ChangeNotifier {
-  final FirebaseFirestore _firestore = FirebaseFirestore.instance;
-
   Future<String> getOrCreateChat({
     required String currentUserId,
     required String otherUserId,
     required String otherUserName,
     String? otherUserPhoto,
   }) async {
-    final chatId = _generateChatId(currentUserId, otherUserId);
-    final chatRef = _firestore.collection('chats').doc(chatId);
-    final chatDoc = await chatRef.get();
+    final sorted = [currentUserId, otherUserId]..sort();
+    final chatId = '${sorted[0]}_${sorted[1]}';
 
-    if (!chatDoc.exists) {
-      await chatRef.set({
-        'participantIds': [currentUserId, otherUserId],
-        'participantNames': [otherUserName],
-        'participantPhotos': [otherUserPhoto],
-        'lastMessage': null,
-        'lastMessageTime': null,
-        'isActive': true,
-        'createdAt': FieldValue.serverTimestamp(),
+    final existing = await supabase
+        .from('chats')
+        .select('id')
+        .eq('id', chatId)
+        .maybeSingle();
+
+    if (existing == null) {
+      await supabase.from('chats').insert({
+        'id': chatId,
+        'participant_ids': [currentUserId, otherUserId],
+        'participant_names': [otherUserName],
+        'participant_photos': [otherUserPhoto ?? ''],
+        'is_active': true,
       });
     }
 
@@ -31,24 +32,34 @@ class ChatService extends ChangeNotifier {
   }
 
   Stream<List<MessageModel>> getMessagesStream(String chatId) {
-    return _firestore
-        .collection('chats')
-        .doc(chatId)
-        .collection('messages')
-        .orderBy('createdAt', descending: false)
-        .snapshots()
-        .map((snap) =>
-            snap.docs.map((d) => MessageModel.fromMap(d.data(), d.id)).toList());
+    return supabase
+        .from('messages')
+        .stream(primaryKey: ['id'])
+        .eq('chat_id', chatId)
+        .order('created_at')
+        .map((rows) =>
+            rows.map((r) => MessageModel.fromMap(r, r['id'] as String)).toList());
   }
 
   Stream<List<ChatModel>> getUserChatsStream(String userId) {
-    return _firestore
-        .collection('chats')
-        .where('participantIds', arrayContains: userId)
-        .orderBy('lastMessageTime', descending: true)
-        .snapshots()
-        .map((snap) =>
-            snap.docs.map((d) => ChatModel.fromMap(d.data(), d.id)).toList());
+    return supabase
+        .from('chats')
+        .stream(primaryKey: ['id'])
+        .map((rows) {
+          final chats = rows
+              .where((r) {
+                final ids = r['participant_ids'];
+                return ids is List && ids.contains(userId);
+              })
+              .map((r) => ChatModel.fromMap(r, r['id'] as String))
+              .toList();
+          chats.sort((a, b) {
+            if (a.lastMessageTime == null) return 1;
+            if (b.lastMessageTime == null) return -1;
+            return b.lastMessageTime!.compareTo(a.lastMessageTime!);
+          });
+          return chats;
+        });
   }
 
   Future<void> sendMessage({
@@ -57,42 +68,26 @@ class ChatService extends ChangeNotifier {
     required String senderName,
     required String text,
   }) async {
-    final batch = _firestore.batch();
-
-    final messageRef = _firestore
-        .collection('chats')
-        .doc(chatId)
-        .collection('messages')
-        .doc();
-
-    batch.set(messageRef, {
-      'chatId': chatId,
-      'senderId': senderId,
-      'senderName': senderName,
+    await supabase.from('messages').insert({
+      'chat_id': chatId,
+      'sender_id': senderId,
+      'sender_name': senderName,
       'text': text,
-      'createdAt': FieldValue.serverTimestamp(),
-      'isRead': false,
+      'is_read': false,
     });
-
-    final chatRef = _firestore.collection('chats').doc(chatId);
-    batch.update(chatRef, {
-      'lastMessage': text,
-      'lastMessageTime': FieldValue.serverTimestamp(),
-    });
-
-    await batch.commit();
-  }
-
-  String _generateChatId(String userId1, String userId2) {
-    final sorted = [userId1, userId2]..sort();
-    return '${sorted[0]}_${sorted[1]}';
+    await supabase.from('chats').update({
+      'last_message': text,
+      'last_message_time': DateTime.now().toIso8601String(),
+    }).eq('id', chatId);
   }
 
   Stream<int> getUnreadCountStream(String userId) {
-    return _firestore
-        .collection('chats')
-        .where('participantIds', arrayContains: userId)
-        .snapshots()
-        .map((_) => 0); // Simplified - implement full unread tracking as needed
+    return supabase
+        .from('chats')
+        .stream(primaryKey: ['id'])
+        .map((rows) => rows.where((r) {
+              final ids = r['participant_ids'];
+              return ids is List && ids.contains(userId);
+            }).length);
   }
 }

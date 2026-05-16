@@ -19,12 +19,11 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
   String _name = 'Kwame Asante';
   String _email = 'kwame@example.com';
   String _selectedLang = 'en';
-  String? _photoPath;
   bool _editingName = false;
   bool _editingEmail = false;
   bool _editingAreas = false;
   bool _editingLang = false;
-  List<String> _serviceAreas = ['Accra Central', 'Osu', 'Tema'];
+  final List<String> _serviceAreas = ['Accra Central', 'Osu', 'Tema'];
   bool _showAreaDropdown = false;
 
   final _nameCtrl = TextEditingController();
@@ -47,7 +46,7 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
   Future<void> _pickPhoto() async {
     final picker = ImagePicker();
     final img = await picker.pickImage(source: ImageSource.gallery);
-    if (img != null) setState(() => _photoPath = img.path);
+    if (img != null) setState(() {});
   }
 
   Future<void> _signOut() async {

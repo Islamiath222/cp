@@ -1,18 +1,16 @@
 import 'package:flutter/material.dart';
 import 'package:go_router/go_router.dart';
-import 'package:flutter_riverpod/flutter_riverpod.dart';
-import '../../core/services/providers.dart';
+import '../../core/services/supabase_service.dart';
 import '../../core/theme/app_theme.dart';
-import '../../models/models.dart';
 
-class SplashScreen extends ConsumerStatefulWidget {
+class SplashScreen extends StatefulWidget {
   const SplashScreen({super.key});
 
   @override
-  ConsumerState<SplashScreen> createState() => _SplashScreenState();
+  State<SplashScreen> createState() => _SplashScreenState();
 }
 
-class _SplashScreenState extends ConsumerState<SplashScreen>
+class _SplashScreenState extends State<SplashScreen>
     with SingleTickerProviderStateMixin {
   late AnimationController _controller;
   late Animation<double> _fadeAnimation;
@@ -36,22 +34,40 @@ class _SplashScreenState extends ConsumerState<SplashScreen>
   }
 
   Future<void> _navigate() async {
-    await Future.delayed(const Duration(seconds: 3));
+    await Future.delayed(const Duration(seconds: 2));
     if (!mounted) return;
 
-    final user = await ref.read(currentUserProvider.future);
-    if (!mounted) return;
+    final user = supabase.auth.currentUser;
+    if (user == null) {
+      context.go('/auth/login');
+      return;
+    }
 
-    if (user != null) {
-      if (user.role == UserRole.craftsman) {
+    try {
+      final row = await supabase
+          .from('users')
+          .select('role')
+          .eq('id', user.id)
+          .maybeSingle()
+          .timeout(const Duration(seconds: 20));
+
+      if (!mounted) return;
+
+      if (row == null) {
+        context.go('/auth/login');
+        return;
+      }
+
+      final role = row['role'] as String? ?? 'customer';
+      if (role == 'craftsman') {
         context.go('/craftsman/home');
-      } else if (user.role == UserRole.admin) {
+      } else if (role == 'admin') {
         context.go('/admin/dashboard');
       } else {
         context.go('/customer/home');
       }
-    } else {
-      context.go('/auth/login');
+    } catch (_) {
+      if (mounted) context.go('/auth/login');
     }
   }
 

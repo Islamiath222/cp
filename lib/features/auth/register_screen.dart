@@ -29,7 +29,7 @@ class _RegisterScreenState extends ConsumerState<RegisterScreen> {
   bool _passwordVisible = false;
   bool _confirmPasswordVisible = false;
   bool _isLoading = false;
-  List<String> _selectedSkills = [];
+  final List<String> _selectedSkills = [];
 
   static const List<String> _craftOptions = [
     'Carpenter', 'Electrician', 'Plumber', 'Painter', 'Mason',
@@ -70,7 +70,7 @@ class _RegisterScreenState extends ConsumerState<RegisterScreen> {
           ? UserRole.craftsman
           : UserRole.customer;
 
-      await ref.read(authServiceProvider).signUp(
+      final response = await ref.read(authServiceProvider).signUp(
             name: _nameController.text.trim(),
             email: _emailController.text.trim(),
             password: _passwordController.text,
@@ -79,8 +79,21 @@ class _RegisterScreenState extends ConsumerState<RegisterScreen> {
 
       if (!mounted) return;
 
+      if (response.session == null) {
+        // Email confirmation required — tell the user to check their inbox
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(
+            content: Text('Account created! Check your email to confirm, then sign in.'),
+            backgroundColor: Colors.green,
+            duration: Duration(seconds: 6),
+          ),
+        );
+        context.go('/auth/login');
+        return;
+      }
+
       if (_selectedRole == 'craftsman') {
-        context.go('/craftsman/setup');
+        context.go('/craftsman/home');
       } else {
         context.go('/customer/home');
       }
@@ -99,9 +112,19 @@ class _RegisterScreenState extends ConsumerState<RegisterScreen> {
   }
 
   String _friendlyError(String e) {
-    if (e.contains('email-already-in-use')) return 'Email already in use.';
-    if (e.contains('weak-password')) return 'Password must be at least 6 characters.';
-    return 'Something went wrong. Please try again.';
+    if (e.contains('User already registered') || e.contains('already registered')) {
+      return 'Email already in use. Try signing in instead.';
+    }
+    if (e.contains('Password should be at least') || e.contains('weak')) {
+      return 'Password must be at least 6 characters.';
+    }
+    if (e.contains('over_email_send_rate_limit') || e.contains('rate_limit') || e.contains('429')) {
+      return 'Too many attempts — please wait a moment and try again.';
+    }
+    if (e.contains('network') || e.contains('timeout') || e.contains('SocketException')) {
+      return 'Network error — check your connection and try again.';
+    }
+    return e.replaceAll('AuthApiException: ', '').replaceAll('AuthException: ', '').replaceAll('Exception: ', '');
   }
 
   @override
@@ -254,7 +277,7 @@ class _RegisterScreenState extends ConsumerState<RegisterScreen> {
                   const SizedBox(height: 12),
 
                   DropdownButtonFormField<String>(
-                    value: _craftController.text.isEmpty
+                    initialValue: _craftController.text.isEmpty
                         ? null
                         : _craftController.text,
                     dropdownColor: AppColors.surface1,

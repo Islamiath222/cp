@@ -1,11 +1,9 @@
 import 'dart:io';
 import 'package:flutter/material.dart';
 import 'package:google_fonts/google_fonts.dart';
-import 'package:firebase_auth/firebase_auth.dart';
-import 'package:firebase_storage/firebase_storage.dart';
-import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:image_picker/image_picker.dart';
 import 'package:cached_network_image/cached_network_image.dart';
+import '../../core/services/supabase_service.dart';
 import '../../core/theme/app_theme.dart';
 
 class CraftPost {
@@ -33,22 +31,31 @@ class CraftPost {
     required this.createdAt,
   });
 
-  factory CraftPost.fromFirestore(DocumentSnapshot doc) {
-    final d = doc.data() as Map<String, dynamic>;
-    final urls = List<String>.from(d['imageUrls'] ?? []);
-    final videos = List<bool>.from(
-        d['isVideo'] ?? List.generate(urls.length, (_) => false));
+  factory CraftPost.fromMap(Map<String, dynamic> d) {
+    final urls = d['image_urls'] is List
+        ? List<String>.from(d['image_urls'] as List)
+        : <String>[];
+    final rawVideos = d['is_video'];
+    final List<bool> videos = rawVideos is List
+        ? List<bool>.from(rawVideos)
+        : List.generate(urls.length, (_) => false);
+    final rawLikes = d['likes'];
+    final int likesCount = rawLikes is List
+        ? rawLikes.length
+        : (rawLikes is int ? rawLikes : 0);
     return CraftPost(
-      id: doc.id,
-      craftsmanId: d['craftsmanId'] ?? '',
-      craftsmanName: d['craftsmanName'] ?? '',
-      craftsmanSpecialty: d['craftsmanSpecialty'] ?? '',
-      craftsmanLocation: d['craftsmanLocation'] ?? '',
+      id: d['id']?.toString() ?? '',
+      craftsmanId: d['craftsman_id'] as String? ?? '',
+      craftsmanName: d['craftsman_name'] as String? ?? '',
+      craftsmanSpecialty: d['craft_type'] as String? ?? '',
+      craftsmanLocation: d['location'] as String? ?? '',
       imageUrls: urls,
       isVideo: videos,
-      caption: d['caption'] ?? '',
-      likes: (d['likes'] ?? 0) as int,
-      createdAt: (d['createdAt'] as Timestamp?)?.toDate() ?? DateTime.now(),
+      caption: d['caption'] as String? ?? '',
+      likes: likesCount,
+      createdAt: d['created_at'] is String
+          ? DateTime.tryParse(d['created_at'] as String) ?? DateTime.now()
+          : DateTime.now(),
     );
   }
 }
@@ -167,7 +174,7 @@ class _CreatePostPageState extends State<CreatePostPage> {
     setState(() => _posting = true);
 
     try {
-      final uid = FirebaseAuth.instance.currentUser?.uid;
+      final uid = supabase.auth.currentUser?.id;
       if (uid == null) throw Exception('Not signed in');
 
       final List<String> uploadedUrls = [];
@@ -175,28 +182,33 @@ class _CreatePostPageState extends State<CreatePostPage> {
 
       for (final item in _media) {
         final ext = item.isVideo ? 'mp4' : 'jpg';
-        final ref = FirebaseStorage.instance.ref(
-            'posts/$uid/${DateTime.now().millisecondsSinceEpoch}_${uploadedUrls.length}.$ext');
-        await ref.putFile(File(item.file.path));
-        uploadedUrls.add(await ref.getDownloadURL());
+        final path =
+            'posts/$uid/${DateTime.now().millisecondsSinceEpoch}_${uploadedUrls.length}.$ext';
+        final bytes = await File(item.file.path).readAsBytes();
+        await supabase.storage.from('posts').uploadBinary(path, bytes);
+        uploadedUrls.add(supabase.storage.from('posts').getPublicUrl(path));
         videoFlags.add(item.isVideo);
       }
 
-      final userDoc = await FirebaseFirestore.instance.collection('users').doc(uid).get();
-      final data = userDoc.data() ?? {};
-      final services = data['services'] as List?;
+      final userRow = await supabase
+          .from('users')
+          .select()
+          .eq('id', uid)
+          .maybeSingle();
+      final data = userRow ?? {};
 
-      await FirebaseFirestore.instance.collection('posts').add({
-        'craftsmanId': uid,
-        'craftsmanName': data['name'] ?? '',
-        'craftsmanSpecialty': services?.isNotEmpty == true ? services!.first : '',
-        'craftsmanLocation': data['locationName'] ?? '',
-        'serviceAreas': List<String>.from(data['serviceAreas'] ?? []),
-        'imageUrls': uploadedUrls,
-        'isVideo': videoFlags,
+      await supabase.from('posts').insert({
+        'craftsman_id': uid,
+        'craftsman_name': data['name'] ?? '',
+        'craft_type': data['craft_type'] ?? '',
+        'location': data['location_name'] ?? '',
+        'service_areas': data['service_areas'] ?? [],
+        'image_urls': uploadedUrls,
+        'is_video': videoFlags,
         'caption': _captionCtrl.text.trim(),
-        'likes': 0,
-        'createdAt': FieldValue.serverTimestamp(),
+        'likes': <String>[],
+        'saves': <String>[],
+        'created_at': DateTime.now().toIso8601String(),
       });
 
       if (mounted) {
@@ -518,8 +530,36 @@ class _MediaThumb extends StatelessWidget {
       );
 }
 
-class CustomerPostFeedPage extends StatelessWidget {
+class CustomerPostFeedPage extends StatefulWidget {
   const CustomerPostFeedPage({super.key});
+
+  @override
+  State<CustomerPostFeedPage> createState() => _CustomerPostFeedPageState();
+}
+
+class _CustomerPostFeedPageState extends State<CustomerPostFeedPage> {
+  List<CraftPost> _posts = [];
+  bool _loading = true;
+
+  @override
+  void initState() {
+    super.initState();
+    _load();
+  }
+
+  Future<void> _load() async {
+    final rows = await supabase
+        .from('posts')
+        .select()
+        .order('created_at', ascending: false)
+        .limit(50);
+    if (mounted) {
+      setState(() {
+        _posts = rows.map((r) => CraftPost.fromMap(r)).toList();
+        _loading = false;
+      });
+    }
+  }
 
   @override
   Widget build(BuildContext context) {
@@ -532,46 +572,33 @@ class CustomerPostFeedPage extends StatelessWidget {
             style: GoogleFonts.syne(
                 color: AppColors.textPrimary, fontWeight: FontWeight.w700)),
       ),
-      body: StreamBuilder<QuerySnapshot>(
-        stream: FirebaseFirestore.instance
-            .collection('posts')
-            .orderBy('createdAt', descending: true)
-            .limit(50)
-            .snapshots(),
-        builder: (context, snapshot) {
-          if (snapshot.connectionState == ConnectionState.waiting) {
-            return const Center(
-                child: CircularProgressIndicator(color: AppColors.pink));
-          }
-          final docs = snapshot.data?.docs ?? [];
-          if (docs.isEmpty) {
-            return Center(
-              child: Column(
-                mainAxisAlignment: MainAxisAlignment.center,
-                children: [
-                  const Icon(Icons.photo_library_outlined,
-                      color: AppColors.textTertiary, size: 40),
-                  const SizedBox(height: 16),
-                  Text('No posts yet',
-                      style: GoogleFonts.syne(
-                          color: AppColors.textSecondary, fontSize: 16)),
-                  const SizedBox(height: 6),
-                  Text('Check back soon!',
-                      style: GoogleFonts.dmSans(
-                          color: AppColors.textTertiary, fontSize: 13)),
-                ],
-              ),
-            );
-          }
-          final posts = docs.map(CraftPost.fromFirestore).toList();
-          return ListView.separated(
-            padding: const EdgeInsets.symmetric(vertical: 12),
-            itemCount: posts.length,
-            separatorBuilder: (_, __) => const SizedBox(height: 12),
-            itemBuilder: (_, i) => _PostCard(post: posts[i]),
-          );
-        },
-      ),
+      body: _loading
+          ? const Center(
+              child: CircularProgressIndicator(color: AppColors.pink))
+          : _posts.isEmpty
+              ? Center(
+                  child: Column(
+                    mainAxisAlignment: MainAxisAlignment.center,
+                    children: [
+                      const Icon(Icons.photo_library_outlined,
+                          color: AppColors.textTertiary, size: 40),
+                      const SizedBox(height: 16),
+                      Text('No posts yet',
+                          style: GoogleFonts.syne(
+                              color: AppColors.textSecondary, fontSize: 16)),
+                      const SizedBox(height: 6),
+                      Text('Check back soon!',
+                          style: GoogleFonts.dmSans(
+                              color: AppColors.textTertiary, fontSize: 13)),
+                    ],
+                  ),
+                )
+              : ListView.separated(
+                  padding: const EdgeInsets.symmetric(vertical: 12),
+                  itemCount: _posts.length,
+                  separatorBuilder: (_, _) => const SizedBox(height: 12),
+                  itemBuilder: (_, i) => _PostCard(post: _posts[i]),
+                ),
     );
   }
 }
@@ -694,9 +721,9 @@ class _PostCardState extends State<_PostCard> {
                       CachedNetworkImage(
                         imageUrl: post.imageUrls[i],
                         fit: BoxFit.cover,
-                        placeholder: (_, __) =>
+                        placeholder: (_, _) =>
                             Container(color: AppColors.surface2),
-                        errorWidget: (_, __, ___) => Container(
+                        errorWidget: (_, _, _) => Container(
                             color: AppColors.surface2,
                             child: const Center(
                                 child: Icon(Icons.warning_amber_outlined,

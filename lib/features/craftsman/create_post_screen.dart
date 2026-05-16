@@ -1,12 +1,11 @@
 import 'dart:io';
-import 'dart:typed_data';
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 import 'package:image_picker/image_picker.dart';
-import 'package:firebase_auth/firebase_auth.dart';
 import '../../core/services/providers.dart';
+import '../../core/services/supabase_service.dart';
 import '../../core/theme/app_theme.dart';
 
 
@@ -92,7 +91,7 @@ class _CreatePostScreenState extends ConsumerState<CreatePostScreen> {
 
     setState(() => _posting = true);
     try {
-     final uid = FirebaseAuth.instance.currentUser?.uid;
+     final uid = supabase.auth.currentUser?.id;
 if (uid == null) return;
 final user = await ref.read(currentUserProvider.future);
 if (user == null) return;
@@ -109,6 +108,7 @@ final error = await ref.read(postServiceProvider).createPost(
   address: user.locationName ?? 'Accra, Ghana',
   city: user.locationName ?? 'Accra',
   imageFiles: kIsWeb ? [] : _pickedFiles,
+  webImageBytes: kIsWeb ? _webBytes : [],
 );
 
       if (!mounted) return;

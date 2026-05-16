@@ -1,14 +1,52 @@
 import 'dart:io';
-import 'package:cloud_firestore/cloud_firestore.dart';
-import 'package:firebase_storage/firebase_storage.dart';
-import 'package:uuid/uuid.dart';
+import 'dart:typed_data';
 import '../../models/post_model.dart';
+import 'supabase_service.dart';
 
 class PostService {
-  final FirebaseFirestore _firestore = FirebaseFirestore.instance;
-  final FirebaseStorage _storage = FirebaseStorage.instance;
+  Stream<List<PostModel>> getPosts() {
+    return supabase
+        .from('posts')
+        .stream(primaryKey: ['id'])
+        .order('created_at', ascending: false)
+        .map((rows) => rows.map((r) => PostModel.fromMap(r, r['id'] as String)).toList());
+  }
 
-  // 1. CREATE POST (Real-time with device files)
+  Stream<List<PostModel>> getCraftsmanPostsStream(String uid) {
+    return supabase
+        .from('posts')
+        .stream(primaryKey: ['id'])
+        .eq('craftsman_id', uid)
+        .map((rows) {
+          final posts = rows.map((r) => PostModel.fromMap(r, r['id'] as String)).toList();
+          posts.sort((a, b) => b.createdAt.compareTo(a.createdAt));
+          return posts;
+        });
+  }
+
+  Stream<List<PostModel>> getNearbyPostsStream(String city) {
+    return supabase
+        .from('posts')
+        .stream(primaryKey: ['id'])
+        .eq('city', city)
+        .order('created_at', ascending: false)
+        .map((rows) => rows.map((r) => PostModel.fromMap(r, r['id'] as String)).toList());
+  }
+
+  Stream<List<PostModel>> getSavedPostsStream(String uid) {
+    return supabase
+        .from('posts')
+        .stream(primaryKey: ['id'])
+        .order('created_at', ascending: false)
+        .map((rows) => rows
+            .where((r) {
+              final saves = r['saves'];
+              return saves is List && saves.contains(uid);
+            })
+            .map((r) => PostModel.fromMap(r, r['id'] as String))
+            .toList());
+  }
+
   Future<String?> createPost({
     required String craftsmanId,
     required String craftsmanName,
@@ -20,137 +58,180 @@ class PostService {
     required double longitude,
     required String address,
     required String city,
-    required List<File> imageFiles,
+    List<File> imageFiles = const [],
+    List<Uint8List> webImageBytes = const [],
   }) async {
     try {
-      final postId = const Uuid().v4();
-      List<String> imageUrls = [];
-
-      for (File image in imageFiles) {
-        final ref = _storage
-            .ref()
-            .child('posts')
-            .child(postId)
-            .child('${DateTime.now().millisecondsSinceEpoch}.jpg');
-
-        await ref.putFile(image);
-        final url = await ref.getDownloadURL();
-        imageUrls.add(url);
+      final imageUrls = <String>[];
+      for (final file in imageFiles) {
+        final ts = DateTime.now().millisecondsSinceEpoch;
+        final path = '$craftsmanId/$ts.jpg';
+        await supabase.storage.from('posts').upload(path, file);
+        imageUrls.add(supabase.storage.from('posts').getPublicUrl(path));
+      }
+      for (final bytes in webImageBytes) {
+        final ts = DateTime.now().millisecondsSinceEpoch;
+        final path = '$craftsmanId/$ts.jpg';
+        await supabase.storage.from('posts').uploadBinary(path, bytes);
+        imageUrls.add(supabase.storage.from('posts').getPublicUrl(path));
       }
 
-      final post = PostModel(
-        id: postId,
-        craftsmanId: craftsmanId,
-        craftsmanName: craftsmanName,
-        craftsmanImage: craftsmanImage,
-        craftType: craftType,
-        title: title,
-        caption: caption,
-        imageUrls: imageUrls,
-        videoUrls: [],
-        likes: [],
-        saves: [],
-        latitude: latitude,
-        longitude: longitude,
-        address: address,
-        city: city,
-        createdAt: Timestamp.now(),
-      );
-
-      await _firestore.collection('posts').doc(postId).set(post.toMap());
+      await supabase.from('posts').insert({
+        'craftsman_id': craftsmanId,
+        'craftsman_name': craftsmanName,
+        'craftsman_image': craftsmanImage,
+        'craft_type': craftType,
+        'title': title,
+        'caption': caption,
+        'image_urls': imageUrls,
+        'video_urls': <String>[],
+        'likes': <String>[],
+        'saves': <String>[],
+        'latitude': latitude,
+        'longitude': longitude,
+        'address': address,
+        'city': city,
+      });
       return null;
     } catch (e) {
       return e.toString();
     }
   }
 
-  // This replaces the Future<List<PostModel>> getPosts() method
-Stream<List<PostModel>> getPosts() {
-  return _firestore
-      .collection('posts')
-      .orderBy('createdAt', descending: true)
-      .snapshots() // This makes it real-time
-      .map((snapshot) => snapshot.docs
-          .map((doc) => PostModel.fromMap(
-               doc.data(),
-                doc.id,
-              ))
-          .toList());
-}
+  Future<String?> createPostWithMedia({
+    required String craftsmanId,
+    required String craftsmanName,
+    required String craftsmanImage,
+    required String craftType,
+    required String caption,
+    required List<File> imageFiles,
+    required List<File> videoFiles,
+    String city = '',
+    String address = '',
+  }) async {
+    try {
+      final imageUrls = <String>[];
+      final videoUrls = <String>[];
 
-  // 3. GET CRAFTSMAN POSTS (Fixed Duplicate & Return Type)
-  Stream<List<PostModel>> getCraftsmanPostsStream(String uid) {
-    return _firestore
-        .collection('posts')
-        .where('craftsmanId', isEqualTo: uid)
-        .orderBy('createdAt', descending: true)
-        .snapshots()
-        .map((snapshot) => snapshot.docs
-            .map((doc) => PostModel.fromMap(doc.data(), doc.id))
-            .toList());
-  }
+      for (final file in imageFiles) {
+        final ts = DateTime.now().millisecondsSinceEpoch;
+        final path = '$craftsmanId/${ts}_img.jpg';
+        await supabase.storage.from('posts').upload(path, file);
+        imageUrls.add(supabase.storage.from('posts').getPublicUrl(path));
+      }
+      for (final file in videoFiles) {
+        final ts = DateTime.now().millisecondsSinceEpoch;
+        final path = '$craftsmanId/${ts}_vid.mp4';
+        await supabase.storage.from('posts').upload(path, file);
+        videoUrls.add(supabase.storage.from('posts').getPublicUrl(path));
+      }
 
-  // 4. LOCATION-BASED FEED (Real-time for Customers)
-  Stream<List<PostModel>> getNearbyPostsStream(String city) {
-    return _firestore
-        .collection('posts')
-        .where('city', isEqualTo: city) // Filters by the user's city
-        .orderBy('createdAt', descending: true)
-        .snapshots()
-        .map((snapshot) => snapshot.docs
-            .map((doc) => PostModel.fromMap(doc.data(), doc.id))
-            .toList());
-  }
-
-  // 5. SAVED POSTS (Fixed Type Mismatch for providers.dart)
-  Stream<List<PostModel>> getSavedPostsStream(String uid) {
-    return _firestore
-        .collection('saved_posts')
-        .doc(uid)
-        .collection('posts')
-        .snapshots()
-        .map((snapshot) => snapshot.docs
-            .map((doc) => PostModel.fromMap(doc.data(), doc.id))
-            .toList());
-  }
-
-  // 6. INTERACTIONS (Likes & Saves)
-  Future<void> toggleLikePost(String postId, String uid, bool isLiked) async {
-    final ref = _firestore.collection('posts').doc(postId);
-    if (isLiked) {
-      await ref.update({'likes': FieldValue.arrayRemove([uid])});
-    } else {
-      await ref.update({'likes': FieldValue.arrayUnion([uid])});
+      await supabase.from('posts').insert({
+        'craftsman_id': craftsmanId,
+        'craftsman_name': craftsmanName,
+        'craftsman_image': craftsmanImage,
+        'craft_type': craftType,
+        'title': '',
+        'caption': caption,
+        'image_urls': imageUrls,
+        'video_urls': videoUrls,
+        'likes': <String>[],
+        'saves': <String>[],
+        'latitude': 0.0,
+        'longitude': 0.0,
+        'address': address,
+        'city': city,
+      });
+      return null;
+    } catch (e) {
+      return e.toString();
     }
   }
 
-  Future<void> savePost(PostModel post, String uid) async {
-    await _firestore
-        .collection('saved_posts')
-        .doc(uid)
-        .collection('posts')
-        .doc(post.id)
-        .set(post.toMap());
-  }
   Future<void> toggleLike(String postId, String userId) async {
-  final ref = _firestore.collection('posts').doc(postId);
-  await _firestore.runTransaction((tx) async {
-    final snap = await tx.get(ref);
-    if (!snap.exists) return;
-    final likes = List<String>.from(snap['likes'] ?? []);
-    likes.contains(userId) ? likes.remove(userId) : likes.add(userId);
-    tx.update(ref, {'likes': likes});
-  });
-}
+    final row = await supabase
+        .from('posts')
+        .select('likes, craftsman_id, title')
+        .eq('id', postId)
+        .maybeSingle();
+    if (row == null) return;
+    final likes = List<String>.from(row['likes'] as List? ?? []);
+    final wasLiked = likes.contains(userId);
+    wasLiked ? likes.remove(userId) : likes.add(userId);
+    await supabase.from('posts').update({'likes': likes}).eq('id', postId);
 
-Future<void> toggleSave(String postId, String userId) async {
-  final ref = _firestore.collection('posts').doc(postId);
-  await _firestore.runTransaction((tx) async {
-    final snap = await tx.get(ref);
-    if (!snap.exists) return;
-    final saves = List<String>.from(snap['saves'] ?? []);
-    saves.contains(userId) ? saves.remove(userId) : saves.add(userId);
-    tx.update(ref, {'saves': saves});
-  });
-}
+    // Notify craftsman when someone likes (not when unliking, not self-like)
+    final craftsmanId = row['craftsman_id'] as String?;
+    if (!wasLiked && craftsmanId != null && craftsmanId != userId) {
+      await _sendNotification(
+        recipientId: craftsmanId,
+        actorId: userId,
+        type: 'like',
+        postId: postId,
+        postTitle: row['title'] as String? ?? '',
+      );
+    }
+  }
+
+  Future<void> toggleSave(String postId, String userId) async {
+    final row = await supabase
+        .from('posts')
+        .select('saves, craftsman_id, title')
+        .eq('id', postId)
+        .maybeSingle();
+    if (row == null) return;
+    final saves = List<String>.from(row['saves'] as List? ?? []);
+    final wasSaved = saves.contains(userId);
+    wasSaved ? saves.remove(userId) : saves.add(userId);
+    await supabase.from('posts').update({'saves': saves}).eq('id', postId);
+
+    // Notify craftsman when someone saves (not when unsaving, not self-save)
+    final craftsmanId = row['craftsman_id'] as String?;
+    if (!wasSaved && craftsmanId != null && craftsmanId != userId) {
+      await _sendNotification(
+        recipientId: craftsmanId,
+        actorId: userId,
+        type: 'save',
+        postId: postId,
+        postTitle: row['title'] as String? ?? '',
+      );
+    }
+  }
+
+  Future<void> _sendNotification({
+    required String recipientId,
+    required String actorId,
+    required String type,
+    required String postId,
+    required String postTitle,
+  }) async {
+    try {
+      // Fetch actor name from users table
+      final actorRow = await supabase
+          .from('users')
+          .select('name')
+          .eq('id', actorId)
+          .maybeSingle();
+      final actorName = actorRow?['name'] as String? ?? 'Someone';
+      final body = type == 'like'
+          ? '$actorName liked your post "$postTitle"'
+          : '$actorName saved your post "$postTitle"';
+      await supabase.from('notifications').insert({
+        'recipient_id': recipientId,
+        'actor_id': actorId,
+        'type': type,
+        'post_id': postId,
+        'body': body,
+        'is_read': false,
+      });
+    } catch (_) {
+      // Notification failure is non-fatal
+    }
+  }
+
+  Future<void> toggleLikePost(String postId, String uid, bool isLiked) =>
+      toggleLike(postId, uid);
+
+  Future<void> savePost(PostModel post, String uid) =>
+      toggleSave(post.id, uid);
 }

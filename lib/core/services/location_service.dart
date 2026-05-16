@@ -1,5 +1,4 @@
 import 'package:geolocator/geolocator.dart';
-import 'package:cloud_firestore/cloud_firestore.dart';
 
 class LocationService {
 
@@ -23,8 +22,10 @@ class LocationService {
     }
 
     return await Geolocator.getCurrentPosition(
-      desiredAccuracy: LocationAccuracy.high,
-      timeLimit: const Duration(seconds: 10), // prevents hanging
+      locationSettings: const LocationSettings(
+        accuracy: LocationAccuracy.high,
+        timeLimit: Duration(seconds: 10),
+      ),
     );
   }
 
@@ -32,7 +33,4 @@ class LocationService {
       double lat1, double lng1, double lat2, double lng2) {
     return Geolocator.distanceBetween(lat1, lng1, lat2, lng2) / 1000;
   }
-
-  GeoPoint positionToGeoPoint(Position pos) =>
-      GeoPoint(pos.latitude, pos.longitude);
 }

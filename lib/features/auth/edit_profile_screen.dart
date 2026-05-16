@@ -4,10 +4,11 @@ import 'package:flutter/foundation.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 import 'package:image_picker/image_picker.dart';
-import 'package:firebase_storage/firebase_storage.dart';
-import 'package:firebase_auth/firebase_auth.dart';
+import 'package:supabase_flutter/supabase_flutter.dart';
+import '../../core/services/supabase_service.dart';
 import '../../core/services/providers.dart';
 import '../../models/user_model.dart';
+import '../../models/models.dart';
 import '../../core/theme/app_theme.dart';
 import '../../core/widgets/custom_text_field.dart';
 import '../../core/widgets/loading_button.dart';
@@ -86,16 +87,16 @@ _hourlyRateController.text = '';
               leading: const Icon(Icons.camera_alt),
               title: const Text('Take Photo'),
               onTap: () async {
-                Navigator.pop(
-                    ctx, await picker.pickImage(source: ImageSource.camera));
+                final img = await picker.pickImage(source: ImageSource.camera);
+                if (ctx.mounted) Navigator.pop(ctx, img);
               },
             ),
             ListTile(
               leading: const Icon(Icons.photo_library),
               title: const Text('Choose from Gallery'),
               onTap: () async {
-                Navigator.pop(
-                    ctx, await picker.pickImage(source: ImageSource.gallery));
+                final img = await picker.pickImage(source: ImageSource.gallery);
+                if (ctx.mounted) Navigator.pop(ctx, img);
               },
             ),
           ],
@@ -142,29 +143,32 @@ _hourlyRateController.text = '';
     setState(() => _isLoading = true);
 
     try {
-      final uid = FirebaseAuth.instance.currentUser?.uid;
+      final uid = supabase.auth.currentUser?.id;
       if (uid == null) return;
 
       String? newImageUrl;
       if (_selectedImage != null && !kIsWeb) {
-        final storageRef = FirebaseStorage.instance
-            .ref()
-            .child('profiles/$uid.jpg');
-        await storageRef.putFile(_selectedImage!);
-        newImageUrl = await storageRef.getDownloadURL();
+        final path = 'profiles/$uid.jpg';
+        final bytes = await _selectedImage!.readAsBytes();
+        await supabase.storage.from('avatars').uploadBinary(
+          path,
+          bytes,
+          fileOptions: const FileOptions(upsert: true, contentType: 'image/jpeg'),
+        );
+        newImageUrl = supabase.storage.from('avatars').getPublicUrl(path);
       }
 
       final updates = <String, dynamic>{
         'name': _nameController.text.trim(),
         'phone': _phoneController.text.trim(),
         'bio': _bioController.text.trim(),
-        if (newImageUrl != null) 'photoUrl': newImageUrl,
+        'photo_url': ?newImageUrl,
         if (_craftController.text.isNotEmpty)
-          'craftType': _craftController.text.trim(),
+          'craft_type': _craftController.text.trim(),
         if (_specializationController.text.isNotEmpty)
           'specialization': _specializationController.text.trim(),
         if (_hourlyRateController.text.isNotEmpty)
-          'hourlyRate': double.tryParse(_hourlyRateController.text),
+          'hourly_rate': double.tryParse(_hourlyRateController.text),
       };
 
       await ref.read(firestoreServiceProvider).updateUser(uid, updates);
@@ -374,7 +378,7 @@ _hourlyRateController.text = '';
                         ),
                       ],
 
-                      if (user?.role == 'craftsman') ...[
+                      if (user?.role == UserRole.craftsman) ...[
                         const SizedBox(height: 20),
                         _SectionLabel('Professional Details'),
                         const SizedBox(height: 12),

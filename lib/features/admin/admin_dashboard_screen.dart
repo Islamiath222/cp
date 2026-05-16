@@ -1,8 +1,8 @@
 import 'package:flutter/material.dart';
 import 'package:go_router/go_router.dart';
-import 'package:cloud_firestore/cloud_firestore.dart';
 import '../../models/message_model.dart';
 import '../../models/user_model.dart';
+import '../../core/services/supabase_service.dart';
 import '../../core/theme/app_theme.dart';
 
 class AdminDashboardScreen extends StatefulWidget {
@@ -15,7 +15,6 @@ class AdminDashboardScreen extends StatefulWidget {
 class _AdminDashboardScreenState extends State<AdminDashboardScreen>
     with SingleTickerProviderStateMixin {
   late TabController _tabController;
-  final FirebaseFirestore _db = FirebaseFirestore.instance;
 
   @override
   void initState() {
@@ -65,11 +64,11 @@ class _AdminDashboardScreenState extends State<AdminDashboardScreen>
       ),
       body: TabBarView(
         controller: _tabController,
-        children: [
-          _OverviewTab(db: _db),
-          _TransactionsTab(db: _db),
-          _UsersTab(db: _db),
-          _ReportsTab(db: _db),
+        children: const [
+          _OverviewTab(),
+          _TransactionsTab(),
+          _UsersTab(),
+          _ReportsTab(),
         ],
       ),
     );
@@ -78,12 +77,59 @@ class _AdminDashboardScreenState extends State<AdminDashboardScreen>
 
 // ─── Overview Tab ────────────────────────────────────────────────────────────
 
-class _OverviewTab extends StatelessWidget {
-  final FirebaseFirestore db;
-  const _OverviewTab({required this.db});
+class _OverviewTab extends StatefulWidget {
+  const _OverviewTab();
+
+  @override
+  State<_OverviewTab> createState() => _OverviewTabState();
+}
+
+class _OverviewTabState extends State<_OverviewTab> {
+  Map<String, int> _counts = {};
+  List<TransactionModel> _recentTx = [];
+  bool _loading = true;
+
+  @override
+  void initState() {
+    super.initState();
+    _load();
+  }
+
+  Future<void> _load() async {
+    final results = await Future.wait([
+      supabase.from('users').select('id').then((r) => r.length),
+      supabase.from('users').select('id').eq('role', 'craftsman').then((r) => r.length),
+      supabase.from('posts').select('id').then((r) => r.length),
+      supabase.from('transactions').select('id').then((r) => r.length),
+      supabase
+          .from('transactions')
+          .select()
+          .order('created_at', ascending: false)
+          .limit(5)
+          .then((r) => r),
+    ]);
+    if (mounted) {
+      setState(() {
+        _counts = {
+          'Total Users': results[0] as int,
+          'Craftsmen': results[1] as int,
+          'Active Posts': results[2] as int,
+          'Transactions': results[3] as int,
+        };
+        final txRows = results[4] as List<dynamic>;
+        _recentTx = txRows
+            .map((r) => TransactionModel.fromMap(r as Map<String, dynamic>, r['id'].toString()))
+            .toList();
+        _loading = false;
+      });
+    }
+  }
 
   @override
   Widget build(BuildContext context) {
+    if (_loading) {
+      return const Center(child: CircularProgressIndicator(color: AppColors.pink));
+    }
     return SingleChildScrollView(
       padding: const EdgeInsets.all(16),
       child: Column(
@@ -96,44 +142,13 @@ class _OverviewTab extends StatelessWidget {
             mainAxisSpacing: 12,
             childAspectRatio: 1.4,
             children: [
-              _StreamStatCard(
-                icon: Icons.people,
-                color: AppColors.pink,
-                label: 'Total Users',
-                stream: db.collection('users').snapshots().map((s) => s.size),
-              ),
-              _StreamStatCard(
-                icon: Icons.handyman,
-                color: AppColors.amber,
-                label: 'Craftsmen',
-                stream: db
-                    .collection('users')
-                    .where('role', isEqualTo: 'craftsman')
-                    .snapshots()
-                    .map((s) => s.size),
-              ),
-              _StreamStatCard(
-                icon: Icons.post_add,
-                color: AppColors.blue,
-                label: 'Active Posts',
-                stream: db
-                    .collection('posts')
-                    .snapshots()
-                    .map((s) => s.size),
-              ),
-              _StreamStatCard(
-                icon: Icons.payment,
-                color: AppColors.green,
-                label: 'Transactions',
-                stream: db
-                    .collection('transactions')
-                    .snapshots()
-                    .map((s) => s.size),
-              ),
+              _StatCard(icon: Icons.people, color: AppColors.pink, label: 'Total Users', value: _counts['Total Users'] ?? 0),
+              _StatCard(icon: Icons.handyman, color: AppColors.amber, label: 'Craftsmen', value: _counts['Craftsmen'] ?? 0),
+              _StatCard(icon: Icons.post_add, color: AppColors.blue, label: 'Active Posts', value: _counts['Active Posts'] ?? 0),
+              _StatCard(icon: Icons.payment, color: AppColors.green, label: 'Transactions', value: _counts['Transactions'] ?? 0),
             ],
           ),
           const SizedBox(height: 20),
-
           Card(
             color: AppColors.surface1,
             child: Padding(
@@ -141,82 +156,40 @@ class _OverviewTab extends StatelessWidget {
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
-                  const Text(
-                    'Recent Transactions',
-                    style: TextStyle(
-                      fontWeight: FontWeight.w700,
-                      fontSize: 16,
-                      color: AppColors.textPrimary,
-                    ),
-                  ),
+                  const Text('Recent Transactions',
+                      style: TextStyle(fontWeight: FontWeight.w700, fontSize: 16, color: AppColors.textPrimary)),
                   const SizedBox(height: 12),
-                  StreamBuilder<QuerySnapshot>(
-                    stream: db
-                        .collection('transactions')
-                        .orderBy('createdAt', descending: true)
-                        .limit(5)
-                        .snapshots(),
-                    builder: (context, snapshot) {
-                      final docs = snapshot.data?.docs ?? [];
-                      if (docs.isEmpty) {
-                        return const Center(
-                          child: Padding(
-                            padding: EdgeInsets.all(16),
-                            child: Text('No transactions yet',
-                                style: TextStyle(color: AppColors.textSecondary)),
+                  if (_recentTx.isEmpty)
+                    const Center(
+                      child: Padding(
+                        padding: EdgeInsets.all(16),
+                        child: Text('No transactions yet',
+                            style: TextStyle(color: AppColors.textSecondary)),
+                      ),
+                    )
+                  else
+                    ...(_recentTx.map((tx) => ListTile(
+                          dense: true,
+                          leading: CircleAvatar(
+                            radius: 16,
+                            backgroundColor: _txColor(tx.status).withValues(alpha: 0.15),
+                            child: Icon(_txIcon(tx.status), size: 14, color: _txColor(tx.status)),
                           ),
-                        );
-                      }
-                      return Column(
-                        children: docs.map((d) {
-                          final tx = TransactionModel.fromMap(
-                              d.data() as Map<String, dynamic>, d.id);
-                          return ListTile(
-                            dense: true,
-                            leading: CircleAvatar(
-                              radius: 16,
-                              backgroundColor: _txColor(tx.status)
-                                  .withValues(alpha: 0.15),
-                              child: Icon(
-                                _txIcon(tx.status),
-                                size: 14,
-                                color: _txColor(tx.status),
-                              ),
-                            ),
-                            title: Text(
-                              '${tx.customerName} → ${tx.craftsmanName}',
-                              style: const TextStyle(
-                                  fontSize: 13, color: AppColors.textPrimary),
-                            ),
-                            subtitle: Text(tx.description,
-                                overflow: TextOverflow.ellipsis,
-                                style: const TextStyle(
-                                    fontSize: 11,
-                                    color: AppColors.textSecondary)),
-                            trailing: Column(
-                              mainAxisAlignment: MainAxisAlignment.center,
-                              children: [
-                                Text(
-                                  'GHS ${tx.amount.toStringAsFixed(0)}',
-                                  style: TextStyle(
-                                    fontWeight: FontWeight.w600,
-                                    color: _txColor(tx.status),
-                                  ),
-                                ),
-                                Text(
-                                  tx.status.toUpperCase(),
-                                  style: TextStyle(
-                                    fontSize: 9,
-                                    color: _txColor(tx.status),
-                                  ),
-                                ),
-                              ],
-                            ),
-                          );
-                        }).toList(),
-                      );
-                    },
-                  ),
+                          title: Text('${tx.customerName} → ${tx.craftsmanName}',
+                              style: const TextStyle(fontSize: 13, color: AppColors.textPrimary)),
+                          subtitle: Text(tx.description,
+                              overflow: TextOverflow.ellipsis,
+                              style: const TextStyle(fontSize: 11, color: AppColors.textSecondary)),
+                          trailing: Column(
+                            mainAxisAlignment: MainAxisAlignment.center,
+                            children: [
+                              Text('GHS ${tx.amount.toStringAsFixed(0)}',
+                                  style: TextStyle(fontWeight: FontWeight.w600, color: _txColor(tx.status))),
+                              Text(tx.status.toUpperCase(),
+                                  style: TextStyle(fontSize: 9, color: _txColor(tx.status))),
+                            ],
+                          ),
+                        ))),
                 ],
               ),
             ),
@@ -248,8 +221,7 @@ class _OverviewTab extends StatelessWidget {
 // ─── Transactions Tab ────────────────────────────────────────────────────────
 
 class _TransactionsTab extends StatefulWidget {
-  final FirebaseFirestore db;
-  const _TransactionsTab({required this.db});
+  const _TransactionsTab();
 
   @override
   State<_TransactionsTab> createState() => _TransactionsTabState();
@@ -257,16 +229,35 @@ class _TransactionsTab extends StatefulWidget {
 
 class _TransactionsTabState extends State<_TransactionsTab> {
   String _filterStatus = 'all';
+  List<TransactionModel> _txs = [];
+  bool _loading = true;
+
+  @override
+  void initState() {
+    super.initState();
+    _load();
+  }
+
+  Future<void> _load() async {
+    setState(() => _loading = true);
+    var query = supabase.from('transactions').select().order('created_at', ascending: false);
+    final rows = await query;
+    if (mounted) {
+      setState(() {
+        _txs = rows
+            .map((r) => TransactionModel.fromMap(r, r['id'].toString()))
+            .where((t) => _filterStatus == 'all' || t.status == _filterStatus)
+            .toList();
+        _loading = false;
+      });
+    }
+  }
 
   @override
   Widget build(BuildContext context) {
-    Query query = widget.db
-        .collection('transactions')
-        .orderBy('createdAt', descending: true);
-
-    if (_filterStatus != 'all') {
-      query = query.where('status', isEqualTo: _filterStatus);
-    }
+    final filtered = _filterStatus == 'all'
+        ? _txs
+        : _txs.where((t) => t.status == _filterStatus).toList();
 
     return Column(
       children: [
@@ -285,10 +276,7 @@ class _TransactionsTabState extends State<_TransactionsTab> {
                           selectedColor: AppColors.pink.withValues(alpha: 0.15),
                           checkmarkColor: AppColors.pink,
                           labelStyle: TextStyle(
-                            color: _filterStatus == s
-                                ? AppColors.pink
-                                : AppColors.textSecondary,
-                          ),
+                              color: _filterStatus == s ? AppColors.pink : AppColors.textSecondary),
                         ),
                       ))
                   .toList(),
@@ -296,44 +284,28 @@ class _TransactionsTabState extends State<_TransactionsTab> {
           ),
         ),
         Expanded(
-          child: StreamBuilder<QuerySnapshot>(
-            stream: query.snapshots(),
-            builder: (context, snapshot) {
-              if (snapshot.connectionState == ConnectionState.waiting) {
-                return const Center(
-                    child: CircularProgressIndicator(color: AppColors.pink));
-              }
-              final docs = snapshot.data?.docs ?? [];
-              if (docs.isEmpty) {
-                return const Center(
-                  child: Text('No transactions found',
-                      style: TextStyle(color: AppColors.textSecondary)),
-                );
-              }
-              return ListView.separated(
-                padding: const EdgeInsets.symmetric(horizontal: 12),
-                itemCount: docs.length,
-                separatorBuilder: (_, __) => const SizedBox(height: 8),
-                itemBuilder: (context, index) {
-                  final tx = TransactionModel.fromMap(
-                    docs[index].data() as Map<String, dynamic>,
-                    docs[index].id,
-                  );
-                  return _TransactionCard(
-                    transaction: tx,
-                    onAction: (action) => _handleTransactionAction(tx, action),
-                  );
-                },
-              );
-            },
-          ),
+          child: _loading
+              ? const Center(child: CircularProgressIndicator(color: AppColors.pink))
+              : filtered.isEmpty
+                  ? const Center(
+                      child: Text('No transactions found',
+                          style: TextStyle(color: AppColors.textSecondary)))
+                  : ListView.separated(
+                      padding: const EdgeInsets.symmetric(horizontal: 12),
+                      itemCount: filtered.length,
+                      separatorBuilder: (_, i) => const SizedBox(height: 8),
+                      itemBuilder: (context, index) => _TransactionCard(
+                        transaction: filtered[index],
+                        onAction: (action) =>
+                            _handleTransactionAction(filtered[index], action),
+                      ),
+                    ),
         ),
       ],
     );
   }
 
-  Future<void> _handleTransactionAction(
-      TransactionModel tx, String action) async {
+  Future<void> _handleTransactionAction(TransactionModel tx, String action) async {
     String newStatus;
     switch (action) {
       case 'approve': newStatus = 'completed'; break;
@@ -342,58 +314,24 @@ class _TransactionsTabState extends State<_TransactionsTab> {
       default: return;
     }
 
-    final note = await _getAdminNote(action);
-
-    await widget.db.collection('transactions').doc(tx.id).update({
+    await supabase.from('transactions').update({
       'status': newStatus,
-      'adminNote': note,
-      'adminReviewed': true,
-      'completedAt': action == 'approve' ? Timestamp.now() : null,
-    });
+      'admin_reviewed': true,
+      'completed_at': action == 'approve' ? DateTime.now().toIso8601String() : null,
+    }).eq('id', tx.id);
 
     if (mounted) {
       ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(
-          content: Text('Transaction ${action}d successfully'),
-          backgroundColor: AppColors.green,
-        ),
+        SnackBar(content: Text('Transaction ${action}d'), backgroundColor: AppColors.green),
       );
+      _load();
     }
-  }
-
-  Future<String?> _getAdminNote(String action) async {
-    final controller = TextEditingController();
-    return showDialog<String>(
-      context: context,
-      builder: (ctx) => AlertDialog(
-        backgroundColor: AppColors.surface1,
-        title: Text('Admin Note for $action',
-            style: const TextStyle(color: AppColors.textPrimary)),
-        content: TextField(
-          controller: controller,
-          style: const TextStyle(color: AppColors.textPrimary),
-          decoration: const InputDecoration(hintText: 'Optional note...'),
-          maxLines: 2,
-        ),
-        actions: [
-          TextButton(
-              onPressed: () => Navigator.pop(ctx),
-              child: const Text('Skip')),
-          ElevatedButton(
-            onPressed: () => Navigator.pop(ctx, controller.text),
-            style: ElevatedButton.styleFrom(backgroundColor: AppColors.pink),
-            child: const Text('Confirm'),
-          ),
-        ],
-      ),
-    );
   }
 }
 
 class _TransactionCard extends StatelessWidget {
   final TransactionModel transaction;
   final void Function(String) onAction;
-
   const _TransactionCard({required this.transaction, required this.onAction});
 
   @override
@@ -421,14 +359,10 @@ class _TransactionCard extends StatelessWidget {
                     crossAxisAlignment: CrossAxisAlignment.start,
                     children: [
                       Text(tx.description,
-                          style: const TextStyle(
-                              fontWeight: FontWeight.w600,
-                              color: AppColors.textPrimary),
-                          maxLines: 1,
-                          overflow: TextOverflow.ellipsis),
+                          style: const TextStyle(fontWeight: FontWeight.w600, color: AppColors.textPrimary),
+                          maxLines: 1, overflow: TextOverflow.ellipsis),
                       Text('${tx.customerName} → ${tx.craftsmanName}',
-                          style: const TextStyle(
-                              color: AppColors.textSecondary, fontSize: 12)),
+                          style: const TextStyle(color: AppColors.textSecondary, fontSize: 12)),
                     ],
                   ),
                 ),
@@ -436,42 +370,20 @@ class _TransactionCard extends StatelessWidget {
                   crossAxisAlignment: CrossAxisAlignment.end,
                   children: [
                     Text('GHS ${tx.amount.toStringAsFixed(2)}',
-                        style: const TextStyle(
-                            fontWeight: FontWeight.w700,
-                            fontSize: 16,
-                            color: AppColors.textPrimary)),
+                        style: const TextStyle(fontWeight: FontWeight.w700, fontSize: 16, color: AppColors.textPrimary)),
                     Container(
-                      padding: const EdgeInsets.symmetric(
-                          horizontal: 8, vertical: 2),
+                      padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 2),
                       decoration: BoxDecoration(
                         color: statusColor.withValues(alpha: 0.1),
                         borderRadius: BorderRadius.circular(8),
                       ),
                       child: Text(tx.status.toUpperCase(),
-                          style: TextStyle(
-                              color: statusColor,
-                              fontSize: 10,
-                              fontWeight: FontWeight.w600)),
+                          style: TextStyle(color: statusColor, fontSize: 10, fontWeight: FontWeight.w600)),
                     ),
                   ],
                 ),
               ],
             ),
-
-            if (tx.adminNote != null && tx.adminNote!.isNotEmpty) ...[
-              const SizedBox(height: 8),
-              Container(
-                padding: const EdgeInsets.all(8),
-                decoration: BoxDecoration(
-                  color: AppColors.surface2,
-                  borderRadius: BorderRadius.circular(6),
-                ),
-                child: Text('Admin note: ${tx.adminNote}',
-                    style: const TextStyle(
-                        fontSize: 11, color: AppColors.textSecondary)),
-              ),
-            ],
-
             if (tx.status == 'pending') ...[
               const SizedBox(height: 8),
               Row(
@@ -480,12 +392,10 @@ class _TransactionCard extends StatelessWidget {
                     child: OutlinedButton(
                       onPressed: () => onAction('approve'),
                       style: OutlinedButton.styleFrom(
-                        foregroundColor: AppColors.green,
-                        side: const BorderSide(color: AppColors.green),
-                        padding: const EdgeInsets.symmetric(vertical: 8),
-                      ),
-                      child: const Text('Approve',
-                          style: TextStyle(fontSize: 12)),
+                          foregroundColor: AppColors.green,
+                          side: const BorderSide(color: AppColors.green),
+                          padding: const EdgeInsets.symmetric(vertical: 8)),
+                      child: const Text('Approve', style: TextStyle(fontSize: 12)),
                     ),
                   ),
                   const SizedBox(width: 8),
@@ -493,12 +403,10 @@ class _TransactionCard extends StatelessWidget {
                     child: OutlinedButton(
                       onPressed: () => onAction('dispute'),
                       style: OutlinedButton.styleFrom(
-                        foregroundColor: AppColors.red,
-                        side: const BorderSide(color: AppColors.red),
-                        padding: const EdgeInsets.symmetric(vertical: 8),
-                      ),
-                      child: const Text('Dispute',
-                          style: TextStyle(fontSize: 12)),
+                          foregroundColor: AppColors.red,
+                          side: const BorderSide(color: AppColors.red),
+                          padding: const EdgeInsets.symmetric(vertical: 8)),
+                      child: const Text('Dispute', style: TextStyle(fontSize: 12)),
                     ),
                   ),
                   const SizedBox(width: 8),
@@ -506,12 +414,10 @@ class _TransactionCard extends StatelessWidget {
                     child: OutlinedButton(
                       onPressed: () => onAction('refund'),
                       style: OutlinedButton.styleFrom(
-                        foregroundColor: Colors.orange,
-                        side: const BorderSide(color: Colors.orange),
-                        padding: const EdgeInsets.symmetric(vertical: 8),
-                      ),
-                      child: const Text('Refund',
-                          style: TextStyle(fontSize: 12)),
+                          foregroundColor: Colors.orange,
+                          side: const BorderSide(color: Colors.orange),
+                          padding: const EdgeInsets.symmetric(vertical: 8)),
+                      child: const Text('Refund', style: TextStyle(fontSize: 12)),
                     ),
                   ),
                 ],
@@ -527,8 +433,7 @@ class _TransactionCard extends StatelessWidget {
 // ─── Users Tab ───────────────────────────────────────────────────────────────
 
 class _UsersTab extends StatefulWidget {
-  final FirebaseFirestore db;
-  const _UsersTab({required this.db});
+  const _UsersTab();
 
   @override
   State<_UsersTab> createState() => _UsersTabState();
@@ -536,13 +441,31 @@ class _UsersTab extends StatefulWidget {
 
 class _UsersTabState extends State<_UsersTab> {
   String _roleFilter = 'all';
+  List<UserModel> _users = [];
+  bool _loading = true;
+
+  @override
+  void initState() {
+    super.initState();
+    _load();
+  }
+
+  Future<void> _load() async {
+    setState(() => _loading = true);
+    final rows = await supabase.from('users').select();
+    if (mounted) {
+      setState(() {
+        _users = rows.map((r) => UserModel.fromMap(r)).toList();
+        _loading = false;
+      });
+    }
+  }
 
   @override
   Widget build(BuildContext context) {
-    Query query = widget.db.collection('users');
-    if (_roleFilter != 'all') {
-      query = query.where('role', isEqualTo: _roleFilter);
-    }
+    final filtered = _roleFilter == 'all'
+        ? _users
+        : _users.where((u) => u.role == _roleFilter).toList();
 
     return Column(
       children: [
@@ -562,100 +485,67 @@ class _UsersTabState extends State<_UsersTab> {
           ),
         ),
         Expanded(
-          child: StreamBuilder<QuerySnapshot>(
-            stream: query.snapshots(),
-            builder: (context, snapshot) {
-              final docs = snapshot.data?.docs ?? [];
-              return ListView.separated(
-                padding: const EdgeInsets.symmetric(horizontal: 12),
-                itemCount: docs.length,
-                separatorBuilder: (_, __) =>
-                    const Divider(height: 1, color: AppColors.border),
-                itemBuilder: (context, index) {
-                  final user = UserModel.fromMap(
-                      docs[index].data() as Map<String, dynamic>);
-                  return ListTile(
-                    tileColor: AppColors.surface1,
-                    leading: CircleAvatar(
-                      backgroundColor: user.role == 'craftsman'
-                          ? AppColors.amber.withValues(alpha: 0.15)
-                          : AppColors.pink.withValues(alpha: 0.15),
-                      backgroundImage:
-                          (user.photoUrl != null && user.photoUrl!.isNotEmpty)
-                              ? NetworkImage(user.photoUrl!)
-                              : null,
-                      child: user.photoUrl == null || user.photoUrl!.isEmpty
-                          ? Text(
-                              user.name.substring(0, 1).toUpperCase(),
-                              style: TextStyle(
-                                color: user.role == 'craftsman'
-                                    ? AppColors.amber
-                                    : AppColors.pink,
-                              ),
-                            )
-                          : null,
-                    ),
-                    title: Text(user.name,
-                        style: const TextStyle(
-                            fontWeight: FontWeight.w600,
-                            color: AppColors.textPrimary)),
-                    subtitle: Text(
-                      '${user.email} • ${user.location?.city ?? 'No location'}',
-                      overflow: TextOverflow.ellipsis,
-                      style:
-                          const TextStyle(color: AppColors.textSecondary),
-                    ),
-                    trailing: Row(
-                      mainAxisSize: MainAxisSize.min,
-                      children: [
-                        Container(
-                          padding: const EdgeInsets.symmetric(
-                              horizontal: 8, vertical: 2),
-                          decoration: BoxDecoration(
-                            color: (user.role == 'craftsman'
-                                    ? AppColors.amber
-                                    : AppColors.pink)
-                                .withValues(alpha: 0.1),
-                            borderRadius: BorderRadius.circular(8),
-                          ),
-                          child: Text(
-                            user.role.toUpperCase(),
-                            style: TextStyle(
-                              fontSize: 10,
-                              fontWeight: FontWeight.w600,
-                              color: user.role == 'craftsman'
-                                  ? AppColors.amber
-                                  : AppColors.pink,
+          child: _loading
+              ? const Center(child: CircularProgressIndicator(color: AppColors.pink))
+              : ListView.separated(
+                  padding: const EdgeInsets.symmetric(horizontal: 12),
+                  itemCount: filtered.length,
+                  separatorBuilder: (_, i) =>
+                      const Divider(height: 1, color: AppColors.border),
+                  itemBuilder: (context, index) {
+                    final user = filtered[index];
+                    return ListTile(
+                      tileColor: AppColors.surface1,
+                      leading: CircleAvatar(
+                        backgroundColor: user.role == 'craftsman'
+                            ? AppColors.amber.withValues(alpha: 0.15)
+                            : AppColors.pink.withValues(alpha: 0.15),
+                        backgroundImage: (user.photoUrl != null && user.photoUrl!.isNotEmpty)
+                            ? NetworkImage(user.photoUrl!)
+                            : null,
+                        child: user.photoUrl == null || user.photoUrl!.isEmpty
+                            ? Text(user.name.isNotEmpty ? user.name[0].toUpperCase() : '?',
+                                style: TextStyle(
+                                    color: user.role == 'craftsman' ? AppColors.amber : AppColors.pink))
+                            : null,
+                      ),
+                      title: Text(user.name,
+                          style: const TextStyle(fontWeight: FontWeight.w600, color: AppColors.textPrimary)),
+                      subtitle: Text(user.email,
+                          overflow: TextOverflow.ellipsis,
+                          style: const TextStyle(color: AppColors.textSecondary)),
+                      trailing: Row(
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          Container(
+                            padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 2),
+                            decoration: BoxDecoration(
+                              color: (user.role == 'craftsman' ? AppColors.amber : AppColors.pink)
+                                  .withValues(alpha: 0.1),
+                              borderRadius: BorderRadius.circular(8),
                             ),
+                            child: Text(user.role.toUpperCase(),
+                                style: TextStyle(
+                                    fontSize: 10, fontWeight: FontWeight.w600,
+                                    color: user.role == 'craftsman' ? AppColors.amber : AppColors.pink)),
                           ),
-                        ),
-                        PopupMenuButton<String>(
-                          color: AppColors.surface2,
-                          onSelected: (v) => _handleUserAction(user, v),
-                          itemBuilder: (ctx) => [
-                            const PopupMenuItem(
-                                value: 'verify',
-                                child: Text('Verify User',
-                                    style: TextStyle(
-                                        color: AppColors.textPrimary))),
-                            const PopupMenuItem(
-                                value: 'suspend',
-                                child: Text('Suspend User',
-                                    style: TextStyle(
-                                        color: AppColors.textPrimary))),
-                            const PopupMenuItem(
-                                value: 'delete',
-                                child: Text('Delete User',
-                                    style: TextStyle(color: Colors.red))),
-                          ],
-                        ),
-                      ],
-                    ),
-                  );
-                },
-              );
-            },
-          ),
+                          PopupMenuButton<String>(
+                            color: AppColors.surface2,
+                            onSelected: (v) => _handleUserAction(user, v),
+                            itemBuilder: (ctx) => const [
+                              PopupMenuItem(value: 'verify',
+                                  child: Text('Verify User', style: TextStyle(color: AppColors.textPrimary))),
+                              PopupMenuItem(value: 'suspend',
+                                  child: Text('Suspend User', style: TextStyle(color: AppColors.textPrimary))),
+                              PopupMenuItem(value: 'delete',
+                                  child: Text('Delete User', style: TextStyle(color: Colors.red))),
+                            ],
+                          ),
+                        ],
+                      ),
+                    );
+                  },
+                ),
         ),
       ],
     );
@@ -664,133 +554,128 @@ class _UsersTabState extends State<_UsersTab> {
   Future<void> _handleUserAction(UserModel user, String action) async {
     switch (action) {
       case 'verify':
-        await widget.db
-            .collection('users')
-            .doc(user.uid)
-            .update({'isVerified': true});
+        await supabase.from('users').update({'is_verified': true}).eq('id', user.uid);
         break;
       case 'suspend':
-        await widget.db
-            .collection('users')
-            .doc(user.uid)
-            .update({'isActive': false});
+        await supabase.from('users').update({'is_active': false}).eq('id', user.uid);
         break;
       case 'delete':
         final confirm = await showDialog<bool>(
           context: context,
           builder: (ctx) => AlertDialog(
             backgroundColor: AppColors.surface1,
-            title: const Text('Delete User',
-                style: TextStyle(color: AppColors.textPrimary)),
+            title: const Text('Delete User', style: TextStyle(color: AppColors.textPrimary)),
             content: Text('Delete ${user.name}? This cannot be undone.',
                 style: const TextStyle(color: AppColors.textSecondary)),
             actions: [
-              TextButton(
-                  onPressed: () => Navigator.pop(ctx, false),
-                  child: const Text('Cancel')),
+              TextButton(onPressed: () => Navigator.pop(ctx, false), child: const Text('Cancel')),
               ElevatedButton(
                 onPressed: () => Navigator.pop(ctx, true),
-                style:
-                    ElevatedButton.styleFrom(backgroundColor: Colors.red),
+                style: ElevatedButton.styleFrom(backgroundColor: Colors.red),
                 child: const Text('Delete'),
               ),
             ],
           ),
         );
         if (confirm == true) {
-          await widget.db.collection('users').doc(user.uid).delete();
+          await supabase.from('users').delete().eq('id', user.uid);
         }
         break;
     }
+    if (mounted) _load();
   }
 }
 
 // ─── Reports Tab ─────────────────────────────────────────────────────────────
 
-class _ReportsTab extends StatelessWidget {
-  final FirebaseFirestore db;
-  const _ReportsTab({required this.db});
+class _ReportsTab extends StatefulWidget {
+  const _ReportsTab();
+
+  @override
+  State<_ReportsTab> createState() => _ReportsTabState();
+}
+
+class _ReportsTabState extends State<_ReportsTab> {
+  List<Map<String, dynamic>> _reports = [];
+  bool _loading = true;
+
+  @override
+  void initState() {
+    super.initState();
+    _load();
+  }
+
+  Future<void> _load() async {
+    final rows = await supabase
+        .from('reports')
+        .select()
+        .order('created_at', ascending: false);
+    if (mounted) {
+      setState(() {
+        _reports = List<Map<String, dynamic>>.from(rows);
+        _loading = false;
+      });
+    }
+  }
 
   @override
   Widget build(BuildContext context) {
-    return StreamBuilder<QuerySnapshot>(
-      stream: db
-          .collection('reports')
-          .orderBy('createdAt', descending: true)
-          .snapshots(),
-      builder: (context, snapshot) {
-        final docs = snapshot.data?.docs ?? [];
-        if (docs.isEmpty) {
-          return const Center(
-            child: Column(
-              mainAxisAlignment: MainAxisAlignment.center,
-              children: [
-                Icon(Icons.check_circle_outline,
-                    size: 64, color: AppColors.green),
-                SizedBox(height: 12),
-                Text('No Reports',
-                    style: TextStyle(
-                        fontSize: 18, color: AppColors.textPrimary)),
-                Text('All clear!',
-                    style: TextStyle(color: AppColors.textSecondary)),
-              ],
+    if (_loading) {
+      return const Center(child: CircularProgressIndicator(color: AppColors.pink));
+    }
+    if (_reports.isEmpty) {
+      return const Center(
+        child: Column(
+          mainAxisAlignment: MainAxisAlignment.center,
+          children: [
+            Icon(Icons.check_circle_outline, size: 64, color: AppColors.green),
+            SizedBox(height: 12),
+            Text('No Reports', style: TextStyle(fontSize: 18, color: AppColors.textPrimary)),
+            Text('All clear!', style: TextStyle(color: AppColors.textSecondary)),
+          ],
+        ),
+      );
+    }
+    return ListView.separated(
+      padding: const EdgeInsets.all(12),
+      itemCount: _reports.length,
+      separatorBuilder: (_, i) => const SizedBox(height: 8),
+      itemBuilder: (context, index) {
+        final data = _reports[index];
+        return Card(
+          color: AppColors.surface1,
+          child: ListTile(
+            leading: const Icon(Icons.flag, color: Colors.red),
+            title: Text(data['reason'] as String? ?? 'Report',
+                style: const TextStyle(color: AppColors.textPrimary)),
+            subtitle: Text(data['description'] as String? ?? '',
+                style: const TextStyle(color: AppColors.textSecondary)),
+            trailing: ElevatedButton(
+              onPressed: () => _resolveReport(data['id'].toString()),
+              style: ElevatedButton.styleFrom(
+                  backgroundColor: AppColors.green, minimumSize: const Size(80, 32)),
+              child: const Text('Resolve', style: TextStyle(fontSize: 12)),
             ),
-          );
-        }
-        return ListView.separated(
-          padding: const EdgeInsets.all(12),
-          itemCount: docs.length,
-          separatorBuilder: (_, __) => const SizedBox(height: 8),
-          itemBuilder: (context, index) {
-            final data = docs[index].data() as Map<String, dynamic>;
-            return Card(
-              color: AppColors.surface1,
-              child: ListTile(
-                leading:
-                    const Icon(Icons.flag, color: Colors.red),
-                title: Text(data['reason'] ?? 'Report',
-                    style:
-                        const TextStyle(color: AppColors.textPrimary)),
-                subtitle: Text(data['description'] ?? '',
-                    style:
-                        const TextStyle(color: AppColors.textSecondary)),
-                trailing: ElevatedButton(
-                  onPressed: () => _resolveReport(context, docs[index].id),
-                  style: ElevatedButton.styleFrom(
-                    backgroundColor: AppColors.green,
-                    minimumSize: const Size(80, 32),
-                  ),
-                  child: const Text('Resolve',
-                      style: TextStyle(fontSize: 12)),
-                ),
-              ),
-            );
-          },
+          ),
         );
       },
     );
   }
 
-  Future<void> _resolveReport(BuildContext context, String id) async {
-    await db.collection('reports').doc(id).update({'resolved': true});
-    await db.collection('reports').doc(id).delete();
+  Future<void> _resolveReport(String id) async {
+    await supabase.from('reports').delete().eq('id', id);
+    _load();
   }
 }
 
 // ─── Helper widgets ──────────────────────────────────────────────────────────
 
-class _StreamStatCard extends StatelessWidget {
+class _StatCard extends StatelessWidget {
   final IconData icon;
   final Color color;
   final String label;
-  final Stream<int> stream;
-
-  const _StreamStatCard({
-    required this.icon,
-    required this.color,
-    required this.label,
-    required this.stream,
-  });
+  final int value;
+  const _StatCard({required this.icon, required this.color, required this.label, required this.value});
 
   @override
   Widget build(BuildContext context) {
@@ -803,20 +688,10 @@ class _StreamStatCard extends StatelessWidget {
           children: [
             Icon(icon, color: color, size: 28),
             const SizedBox(height: 8),
-            StreamBuilder<int>(
-              stream: stream,
-              builder: (context, snap) => Text(
-                '${snap.data ?? 0}',
-                style: TextStyle(
-                  fontSize: 24,
-                  fontWeight: FontWeight.w800,
-                  color: color,
-                ),
-              ),
-            ),
+            Text('$value',
+                style: TextStyle(fontSize: 24, fontWeight: FontWeight.w800, color: color)),
             Text(label,
-                style: const TextStyle(
-                    fontSize: 12, color: AppColors.textSecondary)),
+                style: const TextStyle(fontSize: 12, color: AppColors.textSecondary)),
           ],
         ),
       ),

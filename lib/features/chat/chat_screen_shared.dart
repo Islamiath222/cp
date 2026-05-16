@@ -1,9 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
-import 'package:cloud_firestore/cloud_firestore.dart';
-import 'package:firebase_auth/firebase_auth.dart';
+import '../../core/services/supabase_service.dart';
 import 'package:intl/intl.dart';
-import '../../core/services/providers.dart';
 import '../../core/theme/app_theme.dart';
 import '../../models/message_model.dart';
 
@@ -28,7 +26,7 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
   final ScrollController _scrollController = ScrollController();
   bool _sending = false;
 
-  String get _myUid => FirebaseAuth.instance.currentUser?.uid ?? '';
+  String get _myUid => supabase.auth.currentUser?.id ?? '';
 
   @override
   void dispose() {
@@ -45,32 +43,18 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
     _controller.clear();
 
     try {
-      final appUser = await ref.read(currentUserProvider.future);
-      final batch = FirebaseFirestore.instance.batch();
-
-      final msgRef = FirebaseFirestore.instance
-          .collection('chats')
-          .doc(widget.chatId)
-          .collection('messages')
-          .doc();
-
-      batch.set(msgRef, {
-        'senderId': _myUid,
-        'senderName': appUser?.name ?? 'User',
+      await supabase.from('messages').insert({
+        'chat_id': widget.chatId,
+        'sender_id': _myUid,
         'text': text,
-        'createdAt': FieldValue.serverTimestamp(),
-        'read': false,
+        'created_at': DateTime.now().toIso8601String(),
+        'is_read': false,
       });
 
-      batch.update(
-        FirebaseFirestore.instance.collection('chats').doc(widget.chatId),
-        {
-          'lastMessage': text,
-          'lastMessageAt': FieldValue.serverTimestamp(),
-        },
-      );
-
-      await batch.commit();
+      await supabase.from('chats').update({
+        'last_message': text,
+        'last_message_at': DateTime.now().toIso8601String(),
+      }).eq('id', widget.chatId);
 
       WidgetsBinding.instance.addPostFrameCallback((_) {
         if (_scrollController.hasClients) {
@@ -92,14 +76,13 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
   }
 
   Stream<List<MessageModel>> _messagesStream() {
-    return FirebaseFirestore.instance
-        .collection('chats')
-        .doc(widget.chatId)
-        .collection('messages')
-        .orderBy('createdAt')
-        .snapshots()
-        .map((s) => s.docs
-            .map((d) => MessageModel.fromMap(d.data(), d.id))
+    return supabase
+        .from('messages')
+        .stream(primaryKey: ['id'])
+        .eq('chat_id', widget.chatId)
+        .order('created_at')
+        .map((rows) => rows
+            .map((r) => MessageModel.fromMap(r, r['id'] as String))
             .toList());
   }
 
@@ -188,8 +171,8 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
                     final isMe = msg.senderId == _myUid;
                     final showDate = index == 0 ||
                         !_isSameDay(
-                            messages[index - 1].createdAt?.toDate(),
-                            msg.createdAt?.toDate());
+                            messages[index - 1].createdAt,
+                            msg.createdAt);
 
                     return Column(
                       children: [
@@ -198,7 +181,7 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
                             padding: const EdgeInsets.symmetric(vertical: 12),
                             child: Text(
                               DateFormat('MMM d, yyyy')
-                                  .format(msg.createdAt!.toDate()),
+                                  .format(msg.createdAt!),
                               style: const TextStyle(
                                   color: AppColors.textTertiary, fontSize: 12),
                             ),
@@ -270,7 +253,7 @@ class _MessageBubble extends StatelessWidget {
             const SizedBox(height: 4),
             Text(
               message.createdAt != null
-                  ? DateFormat('HH:mm').format(message.createdAt!.toDate())
+                  ? DateFormat('HH:mm').format(message.createdAt!)
                   : '',
               style: TextStyle(
                   fontSize: 11,
